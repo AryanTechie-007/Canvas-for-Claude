@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Plasmo build & cache artifacts
+.plasmo/
+build/
+dist/
+*.zip
+
+# Logs & OS files
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.env*
+*.tsbuildinfo

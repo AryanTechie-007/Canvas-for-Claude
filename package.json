@@ -1,0 +1,41 @@
+{
+  "name": "canvas-for-claude",
+  "displayName": "Canvas for Claude",
+  "version": "1.0.0",
+  "description": "Transform https://claude.ai/* into a customizable workspace with per-chat wallpapers, local media uploads, custom URLs, and real-time visual controls.",
+  "author": "Aryan Sinha <AryanTechie-007@users.noreply.github.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AryanTechie-007/Canvas-for-Claude.git"
+  },
+  "scripts": {
+    "dev": "plasmo dev",
+    "build": "plasmo build",
+    "package": "plasmo package",
+    "typecheck": "tsc --noEmit",
+    "test": "node test/run-browser-tests.js"
+  },
+  "dependencies": {
+    "@plasmohq/storage": "1.15.0",
+    "marked": "18.3.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "0.3.8",
+    "@types/react": "18.3.32",
+    "@types/react-dom": "18.3.7",
+    "plasmo": "0.90.5",
+    "typescript": "5.8.2"
+  },
+  "manifest": {
+    "permissions": [
+      "storage",
+      "unlimitedStorage"
+    ],
+    "host_permissions": [
+      "https://claude.ai/*"
+    ]
+  }
+}
