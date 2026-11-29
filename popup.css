@@ -39,8 +39,8 @@ body {
 .popup-shell {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px;
+  gap: 9px;
+  padding: 12px;
 }
 
 .popup-header {
@@ -48,7 +48,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-bottom: 10px;
+  padding-bottom: 8px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -166,7 +166,7 @@ body {
   background: transparent;
   color: var(--text-muted);
   border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: 6px 10px;
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -188,7 +188,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border-radius: var(--radius-sm);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -225,8 +225,8 @@ body {
 .panel-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 11px;
+  gap: 7px;
+  padding: 10px;
   border-radius: var(--radius-md);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -285,7 +285,7 @@ body {
 
 .preset-thumb {
   width: 100%;
-  height: 58px;
+  height: 48px;
   object-fit: cover;
   display: block;
 }
@@ -456,6 +456,7 @@ body {
 .slider-meta {
   display: flex;
   justify-content: space-between;
+  align-items: center;
   font-size: 11.5px;
 }
 
@@ -471,6 +472,40 @@ body {
   margin: 0;
 }
 
+.sidebar-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-mode-pills {
+  display: inline-flex;
+  gap: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+}
+
+.sidebar-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  border-radius: 6px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.sidebar-mode-btn.active {
+  background: var(--accent);
+  color: #fff9f5;
+}
+
 .manager-actions {
   display: flex;
   gap: 6px;
@@ -481,7 +516,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 160px;
+  max-height: 150px;
   overflow-y: auto;
 }
 

@@ -1,18 +1,26 @@
 {
   "name": "canvas-for-claude",
   "displayName": "Canvas for Claude",
-  "version": "1.0.0",
-  "description": "Transform https://claude.ai/* into a customizable workspace with per-chat wallpapers, local media uploads, custom URLs, and real-time visual controls.",
-  "author": "Aryan Sinha <AryanTechie-007@users.noreply.github.com>",
-  "license": "MIT",
+  "version": "2.0.0",
+  "description": "Transform Claude.ai into a customizable zero-lag workspace with per-chat wallpapers, bundled presets, local media uploads, custom URLs, customizable sidebar frosting, and real-time visual controls.",
+  "author": "AryanTechie-007",
+  "homepage": "https://github.com/AryanTechie-007/Canvas-for-Claude",
   "repository": {
     "type": "git",
     "url": "https://github.com/AryanTechie-007/Canvas-for-Claude.git"
   },
+  "bugs": {
+    "url": "https://github.com/AryanTechie-007/Canvas-for-Claude/issues"
+  },
+  "license": "MIT",
   "scripts": {
     "dev": "plasmo dev",
+    "dev:firefox": "plasmo dev --target=firefox-mv2",
     "build": "plasmo build",
+    "build:firefox": "plasmo build --target=firefox-mv2",
     "package": "plasmo package",
+    "package:firefox": "plasmo package --target=firefox-mv2",
+    "package:all": "node scripts/package-releases.js",
     "typecheck": "tsc --noEmit",
     "test": "node test/run-browser-tests.js"
   },
@@ -30,12 +38,24 @@
     "typescript": "5.8.2"
   },
   "manifest": {
+    "version_name": "v2.0",
     "permissions": [
       "storage",
       "unlimitedStorage"
     ],
     "host_permissions": [
       "https://claude.ai/*"
-    ]
+    ],
+    "browser_specific_settings": {
+      "gecko": {
+        "id": "canvas-for-claude@aryantechie-007.github.io",
+        "strict_min_version": "140.0",
+        "data_collection_permissions": {
+          "required": [
+            "none"
+          ]
+        }
+      }
+    }
   }
 }

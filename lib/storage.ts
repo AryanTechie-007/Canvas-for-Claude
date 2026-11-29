@@ -8,6 +8,7 @@ import type {
   EffectiveVisuals
 } from "./types";
 
+// Preserve existing storage key so upgrades retain saved backgrounds and per-chat settings
 export const CONFIG_STORAGE_KEY = "canvas_for_claude_config";
 
 export const DEFAULT_CONFIG: CanvasConfig = {
@@ -16,6 +17,7 @@ export const DEFAULT_CONFIG: CanvasConfig = {
   mainImageOpacity: 0.85,
   blurAmount: 0,
   gradientOpacity: 0.45,
+  sidebarFrosting: 45,
   savedBackgrounds: [],
   chatBackgrounds: {}
 };
@@ -50,13 +52,36 @@ function sanitizeChatEntry(
     entry.title = obj.title.trim();
   }
   if (typeof obj.mainImageOpacity === "number") {
-    entry.mainImageOpacity = clampNumber(obj.mainImageOpacity, 0, 1, 0.85);
+    entry.mainImageOpacity = clampNumber(
+      obj.mainImageOpacity,
+      0,
+      1,
+      DEFAULT_CONFIG.mainImageOpacity
+    );
   }
   if (typeof obj.blurAmount === "number") {
-    entry.blurAmount = clampNumber(obj.blurAmount, 0, 100, 0);
+    entry.blurAmount = clampNumber(
+      obj.blurAmount,
+      0,
+      100,
+      DEFAULT_CONFIG.blurAmount
+    );
   }
   if (typeof obj.gradientOpacity === "number") {
-    entry.gradientOpacity = clampNumber(obj.gradientOpacity, 0, 1, 0.45);
+    entry.gradientOpacity = clampNumber(
+      obj.gradientOpacity,
+      0,
+      1,
+      DEFAULT_CONFIG.gradientOpacity
+    );
+  }
+  if (typeof obj.sidebarFrosting === "number") {
+    entry.sidebarFrosting = clampNumber(
+      obj.sidebarFrosting,
+      0,
+      100,
+      DEFAULT_CONFIG.sidebarFrosting
+    );
   }
   if (typeof obj.updatedAt === "number" && Number.isFinite(obj.updatedAt)) {
     entry.updatedAt = obj.updatedAt;
@@ -104,7 +129,8 @@ export function normalizeConfig(raw: unknown): CanvasConfig {
   }
 
   return {
-    enabled: typeof obj.enabled === "boolean" ? obj.enabled : DEFAULT_CONFIG.enabled,
+    enabled:
+      typeof obj.enabled === "boolean" ? obj.enabled : DEFAULT_CONFIG.enabled,
     backgroundImageUrl,
     mainImageOpacity: clampNumber(
       Number(obj.mainImageOpacity),
@@ -123,6 +149,12 @@ export function normalizeConfig(raw: unknown): CanvasConfig {
       0,
       1,
       DEFAULT_CONFIG.gradientOpacity
+    ),
+    sidebarFrosting: clampNumber(
+      Number(obj.sidebarFrosting),
+      0,
+      100,
+      DEFAULT_CONFIG.sidebarFrosting
     ),
     savedBackgrounds: Array.from(savedSet),
     chatBackgrounds
@@ -189,7 +221,6 @@ export async function saveConfig(next: CanvasConfig): Promise<CanvasConfig> {
     await plasmoLocalStorage.set(CONFIG_STORAGE_KEY, normalized);
     return normalized;
   } catch {
-    // Fall back to chrome.storage.local directly (JSON-encoded to stay compatible with @plasmohq/storage)
     await chromeStorageLocalSet(CONFIG_STORAGE_KEY, JSON.stringify(normalized));
     return normalized;
   }
@@ -232,6 +263,7 @@ export function resolveEffectiveVisuals(
       mainImageOpacity: cfg.mainImageOpacity,
       blurAmount: cfg.blurAmount,
       gradientOpacity: cfg.gradientOpacity,
+      sidebarFrosting: cfg.sidebarFrosting,
       hasOverride: false,
       entry: null
     };
@@ -251,6 +283,10 @@ export function resolveEffectiveVisuals(
       typeof entry.gradientOpacity === "number"
         ? clampNumber(entry.gradientOpacity, 0, 1, cfg.gradientOpacity)
         : cfg.gradientOpacity,
+    sidebarFrosting:
+      typeof entry.sidebarFrosting === "number"
+        ? clampNumber(entry.sidebarFrosting, 0, 100, cfg.sidebarFrosting)
+        : cfg.sidebarFrosting,
     hasOverride: true,
     entry
   };

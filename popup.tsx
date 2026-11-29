@@ -50,19 +50,31 @@ function queryActiveTab(): Promise<chrome.tabs.Tab | null> {
       return;
     }
     const checkTabs = (selfTab?: chrome.tabs.Tab) => {
-      chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-        const current = tabs?.[0] ?? null;
-        if (selfTab && current && current.id === selfTab.id) {
-          // Opened directly as a tab (e.g., debugging or browser tests): target most recent Claude tab
-          chrome.tabs.query({ url: "https://claude.ai/*" }, (claudeTabs) => {
-            const sorted = [...(claudeTabs || [])].sort(
-              (a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0)
-            );
-            resolve(sorted[0] ?? current);
-          });
-          return;
+      chrome.tabs.query({ active: true, lastFocusedWindow: true }, (tabs) => {
+        const pickTab = (list: chrome.tabs.Tab[] | undefined) => {
+          const current = list?.[0] ?? null;
+          if (selfTab && current && current.id === selfTab.id) {
+            // Opened directly as a tab (e.g., debugging or browser tests): target most recent Claude tab
+            chrome.tabs.query({ url: "https://claude.ai/*" }, (claudeTabs) => {
+              const sorted = [...(claudeTabs || [])].sort(
+                (a, b) =>
+                  ((b as chrome.tabs.Tab & { lastAccessed?: number })
+                    .lastAccessed ?? 0) -
+                  ((a as chrome.tabs.Tab & { lastAccessed?: number })
+                    .lastAccessed ?? 0)
+              );
+              resolve(sorted[0] ?? current);
+            });
+            return;
+          }
+          resolve(current);
+        };
+
+        if (tabs && tabs.length > 0) {
+          pickTab(tabs);
+        } else {
+          chrome.tabs.query({ active: true, currentWindow: true }, pickTab);
         }
-        resolve(current);
       });
     };
 
@@ -98,7 +110,6 @@ function MediaPreview({
 
 export default function IndexPopup() {
   const [cfg, setCfg] = useState<CanvasConfig>(DEFAULT_CONFIG);
-  const [activeTabId, setActiveTabId] = useState<number | null>(null);
   const [chatContext, setChatContext] = useState<ChatContext | null>(null);
   const [scope, setScope] = useState<ScopeMode>("global");
   const [customUrl, setCustomUrl] = useState("");
@@ -108,7 +119,10 @@ export default function IndexPopup() {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const pendingPartialRef = useRef<Partial<CanvasConfig> | null>(null);
+  const isFlushingRef = useRef(false);
+  const activeTabIdRef = useRef<number | null>(null);
+  const lastFrostingRef = useRef<number>(DEFAULT_CONFIG.sidebarFrosting);
   const cfgRef = useRef<CanvasConfig>(DEFAULT_CONFIG);
   cfgRef.current = cfg;
 
@@ -124,7 +138,7 @@ export default function IndexPopup() {
       if (!mounted) return;
 
       if (tab?.id != null) {
-        setActiveTabId(tab.id);
+        activeTabIdRef.current = tab.id;
         try {
           const ctxRes = await sendTabMessage<GetChatContextResponse>(tab.id, {
             type: "GET_CHAT_CONTEXT"
@@ -151,7 +165,7 @@ export default function IndexPopup() {
             return;
           }
         } catch {
-          // Active tab may not be claude.ai or content script is not injected
+          // Active tab may not be claude.ai or content script is not injected yet
         }
       }
 
@@ -162,7 +176,8 @@ export default function IndexPopup() {
           url,
           pathname: fallbackRoute.pathname,
           chatKey: fallbackRoute.chatKey,
-          title: tab?.title?.replace(/\s*[-|–—]\s*Claude\s*$/i, "").trim() || null,
+          title:
+            tab?.title?.replace(/\s*[-|–—]\s*Claude\s*$/i, "").trim() || null,
           routeType: fallbackRoute.routeType,
           theme: "dark"
         });
@@ -176,7 +191,7 @@ export default function IndexPopup() {
     void init();
 
     const unwatch = watchConfig((nextCfg) => {
-      if (mounted) {
+      if (mounted && !isFlushingRef.current && !pendingPartialRef.current) {
         setCfg(nextCfg);
       }
     });
@@ -200,6 +215,7 @@ export default function IndexPopup() {
       mainImageOpacity: cfg.mainImageOpacity,
       blurAmount: cfg.blurAmount,
       gradientOpacity: cfg.gradientOpacity,
+      sidebarFrosting: cfg.sidebarFrosting,
       hasOverride: Boolean(
         currentChatKey && cfg.chatBackgrounds[currentChatKey]
       ),
@@ -207,39 +223,69 @@ export default function IndexPopup() {
     };
   }, [cfg, currentChatKey, effectiveScope]);
 
+  if (activeVisuals.sidebarFrosting > 0) {
+    lastFrostingRef.current = activeVisuals.sidebarFrosting;
+  }
+
+  const isSidebarClean = activeVisuals.sidebarFrosting <= 0;
   const currentChatHasOverride = Boolean(
     currentChatKey && cfg.chatBackgrounds[currentChatKey]
   );
+
+  async function flushPendingPartials() {
+    if (isFlushingRef.current) return;
+    isFlushingRef.current = true;
+
+    try {
+      while (pendingPartialRef.current) {
+        const partial = pendingPartialRef.current;
+        pendingPartialRef.current = null;
+        const tabId = activeTabIdRef.current;
+        let saved: CanvasConfig | null = null;
+
+        if (tabId != null) {
+          try {
+            const res = await sendTabMessage<GetConfigResponse>(tabId, {
+              type: "SET_CFG_PARTIAL",
+              payload: partial
+            });
+            if (res?.ok && res.cfg) {
+              saved = res.cfg;
+            }
+          } catch {
+            // Fall through to local storage write if content script isn't reachable
+          }
+        }
+
+        if (!saved) {
+          saved = await updateConfigPartial(partial);
+        }
+
+        if (!pendingPartialRef.current) {
+          cfgRef.current = saved;
+          setCfg(saved);
+        }
+      }
+    } catch {
+      // Keep popup responsive even if an individual flush fails
+    } finally {
+      isFlushingRef.current = false;
+      if (pendingPartialRef.current) {
+        void flushPendingPartials();
+      }
+    }
+  }
 
   function commitPartial(partial: Partial<CanvasConfig>) {
     const optimistic = mergeConfigPartial(cfgRef.current, partial);
     cfgRef.current = optimistic;
     setCfg(optimistic);
 
-    writeQueueRef.current = writeQueueRef.current
-      .then(async () => {
-        if (activeTabId != null) {
-          try {
-            const res = await sendTabMessage<GetConfigResponse>(activeTabId, {
-              type: "SET_CFG_PARTIAL",
-              payload: partial
-            });
-            if (res?.ok && res.cfg) {
-              cfgRef.current = res.cfg;
-              setCfg(res.cfg);
-              return;
-            }
-          } catch {
-            // Fall through to local storage write if content script isn't reachable
-          }
-        }
-        const saved = await updateConfigPartial(partial);
-        cfgRef.current = saved;
-        setCfg(saved);
-      })
-      .catch(() => {
-        // Keep queue alive if an individual write fails
-      });
+    pendingPartialRef.current = pendingPartialRef.current
+      ? { ...pendingPartialRef.current, ...partial }
+      : partial;
+
+    void flushPendingPartials();
   }
 
   function applyWallpaperToActiveScope(
@@ -269,6 +315,8 @@ export default function IndexPopup() {
             blurAmount: prevEntry?.blurAmount ?? visuals.blurAmount,
             gradientOpacity:
               prevEntry?.gradientOpacity ?? visuals.gradientOpacity,
+            sidebarFrosting:
+              prevEntry?.sidebarFrosting ?? visuals.sidebarFrosting,
             updatedAt: Date.now()
           }
         }
@@ -282,7 +330,11 @@ export default function IndexPopup() {
   }
 
   function updateSliderInActiveScope(
-    field: "mainImageOpacity" | "blurAmount" | "gradientOpacity",
+    field:
+      | "mainImageOpacity"
+      | "blurAmount"
+      | "gradientOpacity"
+      | "sidebarFrosting",
     value: number
   ) {
     const latest = cfgRef.current;
@@ -308,6 +360,10 @@ export default function IndexPopup() {
               field === "gradientOpacity"
                 ? value
                 : prevEntry?.gradientOpacity ?? visuals.gradientOpacity,
+            sidebarFrosting:
+              field === "sidebarFrosting"
+                ? value
+                : prevEntry?.sidebarFrosting ?? visuals.sidebarFrosting,
             updatedAt: Date.now()
           }
         }
@@ -351,7 +407,7 @@ export default function IndexPopup() {
     const trimmed = customUrl.trim();
     if (!isValidBackdropUrl(trimmed)) {
       setStatusMsg({
-        text: "Enter a valid http(s)://, data:, or chrome-extension:// media URL.",
+        text: "Enter a valid http(s)://, data:, chrome-extension://, or moz-extension:// media URL.",
         isError: true
       });
       return;
@@ -423,7 +479,11 @@ export default function IndexPopup() {
             type="button"
             role="switch"
             aria-checked={cfg.enabled}
-            aria-label={cfg.enabled ? "Disable Canvas for Claude" : "Enable Canvas for Claude"}
+            aria-label={
+              cfg.enabled
+                ? "Disable Canvas for Claude"
+                : "Enable Canvas for Claude"
+            }
             data-testid="enable-toggle"
             className="switch-btn"
             onClick={() => commitPartial({ enabled: !cfg.enabled })}>
@@ -458,10 +518,7 @@ export default function IndexPopup() {
         <span className="context-label">
           {currentChatKey ? (
             <>
-              Target:{" "}
-              <strong>
-                {chatContext?.title || currentChatKey}
-              </strong>
+              Target: <strong>{chatContext?.title || currentChatKey}</strong>
             </>
           ) : (
             "Editing Global Default (open a Claude chat to customize per-chat)"
@@ -483,7 +540,9 @@ export default function IndexPopup() {
         <div className="section-header">
           <h2 className="section-title">Backdrop Picker</h2>
           <span className="section-hint">
-            {effectiveScope === "chat" ? "Applies to this chat" : "Global fallback"}
+            {effectiveScope === "chat"
+              ? "Applies to this chat"
+              : "Global fallback"}
           </span>
         </div>
 
@@ -640,7 +699,10 @@ export default function IndexPopup() {
             step={1}
             value={activeVisuals.blurAmount}
             onChange={(e) =>
-              updateSliderInActiveScope("blurAmount", parseInt(e.target.value, 10))
+              updateSliderInActiveScope(
+                "blurAmount",
+                parseInt(e.target.value, 10)
+              )
             }
           />
         </label>
@@ -668,6 +730,66 @@ export default function IndexPopup() {
             }
           />
         </label>
+
+        <div className="sidebar-control-group">
+          <div className="slider-meta">
+            <span>Sidebar Style</span>
+            <div
+              className="sidebar-mode-pills"
+              role="group"
+              aria-label="Sidebar style">
+              <button
+                type="button"
+                data-testid="sidebar-mode-clean"
+                className={`sidebar-mode-btn ${isSidebarClean ? "active" : ""}`}
+                onClick={() => updateSliderInActiveScope("sidebarFrosting", 0)}>
+                Clean
+              </button>
+              <button
+                type="button"
+                data-testid="sidebar-mode-frosted"
+                className={`sidebar-mode-btn ${!isSidebarClean ? "active" : ""}`}
+                onClick={() =>
+                  updateSliderInActiveScope(
+                    "sidebarFrosting",
+                    lastFrostingRef.current > 0
+                      ? lastFrostingRef.current
+                      : DEFAULT_CONFIG.sidebarFrosting
+                  )
+                }>
+                Frosted
+              </button>
+            </div>
+          </div>
+
+          <label className="slider-row">
+            <div className="slider-meta">
+              <span>Sidebar Frosting</span>
+              <span
+                className="slider-value"
+                data-testid="sidebar-frosting-value">
+                {isSidebarClean
+                  ? "Clean (0%)"
+                  : `${activeVisuals.sidebarFrosting}%`}
+              </span>
+            </div>
+            <input
+              type="range"
+              className="range-input"
+              data-testid="slider-sidebar-frosting"
+              min={0}
+              max={100}
+              step={1}
+              value={activeVisuals.sidebarFrosting}
+              onChange={(e) =>
+                updateSliderInActiveScope(
+                  "sidebarFrosting",
+                  parseInt(e.target.value, 10)
+                )
+              }
+            />
+          </label>
+        </div>
       </section>
 
       <section className="panel-section">

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * End-to-end Chromium Manifest V3 & CDP verification suite for Canvas for Claude.
+ * End-to-end Chromium Manifest V3, Firefox Manifest V2, CDP, and zero-lag
+ * streaming verification suite for Canvas for Claude v2.0.
  */
 
 const assert = require("node:assert/strict");
@@ -13,8 +14,13 @@ const ROOT_DIR = path.resolve(__dirname, "..");
 const DIST_DIR = path.join(ROOT_DIR, "build", "chrome-mv3-prod");
 
 function findChromeBinary() {
-  if (process.env.CHROME_PATH && fs.existsSync(process.env.CHROME_PATH)) {
-    return process.env.CHROME_PATH;
+  const envPaths = [
+    process.env.CHROME_PATH,
+    process.env.BROWSER_PATH,
+    process.env.CHROME_BIN
+  ].filter(Boolean);
+  for (const p of envPaths) {
+    if (fs.existsSync(p)) return p;
   }
 
   const candidates = [
@@ -26,6 +32,7 @@ function findChromeBinary() {
     ),
     "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
     "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/usr/bin/google-chrome",
     "/usr/bin/chromium",
@@ -39,7 +46,7 @@ function findChromeBinary() {
   }
 
   throw new Error(
-    "Could not locate a Chromium/Chrome binary. Set CHROME_PATH environment variable."
+    "Could not locate a Chromium/Chrome/Edge/Brave binary. Set CHROME_PATH environment variable."
   );
 }
 
@@ -65,7 +72,9 @@ class CDPClient {
           this.pending.delete(msg.id);
           if (msg.error) {
             entry.reject(
-              new Error(`${entry.method}: ${msg.error.message || JSON.stringify(msg.error)}`)
+              new Error(
+                `${entry.method}: ${msg.error.message || JSON.stringify(msg.error)}`
+              )
             );
           } else {
             entry.resolve(msg.result);
@@ -135,7 +144,12 @@ class CDPClient {
   }
 }
 
-async function waitFor(fn, timeoutMs = 8000, intervalMs = 100, label = "condition") {
+async function waitFor(
+  fn,
+  timeoutMs = 8000,
+  intervalMs = 100,
+  label = "condition"
+) {
   const start = Date.now();
   let lastVal;
   while (Date.now() - start < timeoutMs) {
@@ -143,39 +157,48 @@ async function waitFor(fn, timeoutMs = 8000, intervalMs = 100, label = "conditio
     if (lastVal) return lastVal;
     await new Promise((r) => setTimeout(r, intervalMs));
   }
-  throw new Error(`Timed out after ${timeoutMs}ms waiting for ${label} (last=${JSON.stringify(lastVal)})`);
+  throw new Error(
+    `Timed out after ${timeoutMs}ms waiting for ${label} (last=${JSON.stringify(lastVal)})`
+  );
 }
 
-function buildMockClaudeHtml(initialPath = "/chat/chat-alpha", title = "Alpha Architecture Discussion - Claude") {
+function buildMockClaudeHtml(
+  initialPath = "/chat/chat-alpha",
+  title = "Alpha Architecture Discussion - Claude"
+) {
   return `<!doctype html>
-<html lang="en" class="dark">
+<html lang="en" class="dark" data-theme="dark">
 <head>
   <meta charset="utf-8" />
   <title>${title}</title>
   <style>
     :root { --bg-100: #1f1e24; }
     html, body { margin: 0; padding: 0; background-color: rgb(31, 30, 36); color: #f4f2ed; font-family: system-ui, sans-serif; }
+    #__next { display: flex; min-height: 100vh; width: 100vw; background-color: rgb(31, 30, 36); }
     .bg-bg-100 { background-color: rgb(31, 30, 36); }
-    main { min-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; padding: 24px; }
+    aside[data-testid="sidebar"] { width: 260px; background-color: rgb(23, 22, 28); }
+    main { flex: 1; min-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; padding: 24px; background-color: rgb(31, 30, 36); }
     [role="dialog"] { background-color: rgb(42, 40, 48); padding: 16px; border-radius: 12px; }
     [data-testid="composer"] { background-color: rgb(45, 43, 52); border-radius: 8px; padding: 12px 16px; }
   </style>
 </head>
-<body class="bg-bg-100">
+<body class="bg-bg-100 dark">
   <div id="__next" class="bg-bg-100">
     <aside data-testid="sidebar" class="bg-bg-100">
-      <nav>
+      <nav aria-label="Chat history">
         <a href="/chat/chat-alpha" aria-current="${initialPath === "/chat/chat-alpha" ? "page" : "false"}">Alpha Architecture Discussion</a>
         <a href="/chat/chat-beta" aria-current="${initialPath === "/chat/chat-beta" ? "page" : "false"}">Beta Shader Notes</a>
         <a href="/project/proj-1">Design Project</a>
         <a href="/share/share-9">Shared Snippet</a>
       </nav>
     </aside>
-    <main data-testid="chat-page" class="bg-bg-100">
+    <main data-testid="chat-page" role="main" class="bg-bg-100">
       <header data-testid="page-header" class="bg-bg-100"><h1>Claude</h1></header>
-      <section>
-        <div data-testid="user-message">Design a serene workspace.</div>
-        <div data-testid="assistant-message">Here is your customizable canvas.</div>
+      <section id="thread">
+        <div data-testid="user-message">Design a serene zero-lag workspace.</div>
+        <div data-testid="assistant-message">
+          <div class="markdown"><p>Here is your customizable canvas.</p></div>
+        </div>
       </section>
       <div role="dialog" aria-label="Settings modal">Modal Content</div>
       <footer class="bg-bg-100">
@@ -191,19 +214,47 @@ function buildMockClaudeHtml(initialPath = "/chat/chat-alpha", title = "Alpha Ar
 </html>`;
 }
 
-function verifyManifestV3Build() {
-  console.log("[1/8] Verifying Manifest V3 build output...");
+function verifyBuilds() {
+  console.log("[1/10] Verifying Chromium MV3 & Firefox MV2 build outputs...");
   const manifestPath = path.join(DIST_DIR, "manifest.json");
-  assert.ok(fs.existsSync(manifestPath), `Missing built manifest at ${manifestPath}`);
+  assert.ok(
+    fs.existsSync(manifestPath),
+    `Missing built manifest at ${manifestPath}`
+  );
 
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8"));
+  const pkg = JSON.parse(
+    fs.readFileSync(path.join(ROOT_DIR, "package.json"), "utf8")
+  );
 
   assert.equal(manifest.manifest_version, 3, "manifest_version must be 3");
   assert.equal(manifest.name, "Canvas for Claude");
   assert.equal(manifest.version, pkg.version);
-  assert.ok(manifest.permissions.includes("storage"), "Missing storage permission");
-  assert.ok(manifest.permissions.includes("unlimitedStorage"), "Missing unlimitedStorage permission");
+  assert.equal(manifest.version_name, pkg.manifest.version_name);
+  assert.equal(
+    manifest.browser_specific_settings,
+    undefined,
+    "Chromium manifest should not contain browser_specific_settings"
+  );
+
+  const versionParts = String(manifest.version || "").split(".");
+  assert.ok(
+    versionParts.length >= 1 &&
+      versionParts.length <= 4 &&
+      versionParts.every(
+        (p) => /^\d+$/.test(p) && Number(p) >= 0 && Number(p) <= 65535
+      ),
+    `Invalid Chromium manifest version: ${manifest.version}`
+  );
+
+  assert.ok(
+    manifest.permissions.includes("storage"),
+    "Missing storage permission"
+  );
+  assert.ok(
+    manifest.permissions.includes("unlimitedStorage"),
+    "Missing unlimitedStorage permission"
+  );
   assert.ok(
     manifest.host_permissions.includes("https://claude.ai/*"),
     "Missing https://claude.ai/* host permission"
@@ -215,7 +266,10 @@ function verifyManifestV3Build() {
   assert.ok(cs, "Missing content_scripts entry for https://claude.ai/*");
   assert.equal(cs.run_at, "document_idle");
   for (const jsFile of cs.js || []) {
-    assert.ok(fs.existsSync(path.join(DIST_DIR, jsFile)), `Missing content script file ${jsFile}`);
+    assert.ok(
+      fs.existsSync(path.join(DIST_DIR, jsFile)),
+      `Missing content script file ${jsFile}`
+    );
   }
 
   assert.ok(manifest.action?.default_popup, "Missing action.default_popup");
@@ -229,11 +283,57 @@ function verifyManifestV3Build() {
     fs.existsSync(path.join(DIST_DIR, optionsPage)),
     "Missing built options HTML"
   );
-  console.log("  ✓ Manifest V3 build output verified");
+
+  // Verify Firefox MV2 build
+  const ffDistDir = path.join(ROOT_DIR, "build", "firefox-mv2-prod");
+  const ffManifestPath = path.join(ffDistDir, "manifest.json");
+  assert.ok(
+    fs.existsSync(ffManifestPath),
+    `Missing built Firefox manifest at ${ffManifestPath}`
+  );
+  const ffManifest = JSON.parse(fs.readFileSync(ffManifestPath, "utf8"));
+  assert.equal(
+    ffManifest.manifest_version,
+    2,
+    "Firefox manifest_version must be 2"
+  );
+  assert.equal(ffManifest.version, pkg.version);
+  assert.equal(
+    ffManifest.version_name,
+    undefined,
+    "Firefox manifest must not include Chromium version_name"
+  );
+  assert.ok(
+    ffManifest.browser_specific_settings?.gecko?.id,
+    "Missing browser_specific_settings.gecko.id in Firefox manifest"
+  );
+  assert.deepEqual(
+    ffManifest.browser_specific_settings?.gecko?.data_collection_permissions
+      ?.required,
+    ["none"],
+    "Firefox manifest must declare data_collection_permissions required: ['none']"
+  );
+  assert.ok(
+    ffManifest.permissions.includes("https://claude.ai/*"),
+    "Firefox MV2 manifest missing https://claude.ai/* permission"
+  );
+  assert.ok(
+    ffManifest.browser_action?.default_popup,
+    "Missing Firefox browser_action.default_popup"
+  );
+  for (const jsFile of ffManifest.content_scripts?.[0]?.js || []) {
+    assert.ok(
+      fs.existsSync(path.join(ffDistDir, jsFile)),
+      `Missing Firefox content script file ${jsFile}`
+    );
+  }
+  console.log("  ✓ Chromium MV3 & Firefox MV2 build outputs verified");
 }
 
 async function launchChromeWithCdp(chromePath) {
-  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "canvas-claude-test-"));
+  const userDataDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "canvas-claude-test-")
+  );
   const proc = spawn(
     chromePath,
     [
@@ -253,7 +353,9 @@ async function launchChromeWithCdp(chromePath) {
   const wsUrl = await new Promise((resolve, reject) => {
     let stderr = "";
     const timer = setTimeout(() => {
-      reject(new Error(`Chrome did not expose DevTools WebSocket in time.\n${stderr}`));
+      reject(
+        new Error(`Chrome did not expose DevTools WebSocket in time.\n${stderr}`)
+      );
     }, 15000);
 
     proc.stderr.on("data", (chunk) => {
@@ -267,7 +369,9 @@ async function launchChromeWithCdp(chromePath) {
 
     proc.once("exit", (code) => {
       clearTimeout(timer);
-      reject(new Error(`Chrome exited prematurely with code ${code}.\n${stderr}`));
+      reject(
+        new Error(`Chrome exited prematurely with code ${code}.\n${stderr}`)
+      );
     });
   });
 
@@ -289,7 +393,12 @@ async function launchChromeWithCdp(chromePath) {
     }
     await new Promise((r) => setTimeout(r, 300));
     try {
-      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+      fs.rmSync(userDataDir, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 150
+      });
     } catch {
       // Best-effort temp cleanup on Windows
     }
@@ -299,26 +408,30 @@ async function launchChromeWithCdp(chromePath) {
 }
 
 async function runTests() {
-  verifyManifestV3Build();
+  verifyBuilds();
 
   const chromePath = findChromeBinary();
-  console.log(`[2/8] Launching headless Chromium (${chromePath})...`);
+  console.log(`[2/10] Launching headless Chromium (${chromePath})...`);
   const { cdp, cleanup } = await launchChromeWithCdp(chromePath);
 
   try {
-    const loadRes = await cdp.send("Extensions.loadUnpacked", { path: DIST_DIR });
+    const loadRes = await cdp.send("Extensions.loadUnpacked", {
+      path: DIST_DIR
+    });
     const extensionId = loadRes.id;
     assert.ok(extensionId, "Failed to load unpacked extension via CDP");
     console.log(`  ✓ Loaded extension id=${extensionId}`);
 
-    // Create target tab for mocked https://claude.ai/*
     const { targetId: claudeTargetId } = await cdp.send("Target.createTarget", {
       url: "about:blank"
     });
-    const { sessionId: claudeSession } = await cdp.send("Target.attachToTarget", {
-      targetId: claudeTargetId,
-      flatten: true
-    });
+    const { sessionId: claudeSession } = await cdp.send(
+      "Target.attachToTarget",
+      {
+        targetId: claudeTargetId,
+        flatten: true
+      }
+    );
 
     await cdp.send("Page.enable", {}, claudeSession);
     await cdp.send("Runtime.enable", {}, claudeSession);
@@ -356,7 +469,6 @@ async function runTests() {
         }
 
         if (reqUrl.startsWith("https://media.example.test/")) {
-          // Serve minimal valid 1x1 PNG for external image URL checks
           const png1x1 =
             "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
           await cdp.send(
@@ -372,56 +484,65 @@ async function runTests() {
           return;
         }
 
-        await cdp.send("Fetch.continueRequest", { requestId: params.requestId }, claudeSession);
+        await cdp.send(
+          "Fetch.continueRequest",
+          { requestId: params.requestId },
+          claudeSession
+        );
       },
       claudeSession
     );
 
-    console.log("[3/8] Navigating to https://claude.ai/chat/chat-alpha & verifying backdrop injection...");
+    console.log(
+      "[3/10] Navigating to https://claude.ai/chat/chat-alpha & verifying backdrop injection..."
+    );
     await cdp.send(
       "Page.navigate",
       { url: "https://claude.ai/chat/chat-alpha" },
       claudeSession
     );
 
-    const injectedState = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const backdrop = document.getElementById("canvas-for-claude-backdrop");
-          const media = document.getElementById("canvas-for-claude-media");
-          const grad = document.getElementById("canvas-for-claude-gradient");
-          const styleEl = document.getElementById("canvas-for-claude-styles");
-          if (!backdrop || !media || !grad || !styleEl) return null;
-          const bStyle = getComputedStyle(backdrop);
-          const mainStyle = getComputedStyle(document.querySelector("main"));
-          const composer = document.querySelector('[data-testid="composer"]');
-          const composerStyle = getComputedStyle(composer);
-          const dialogStyle = getComputedStyle(document.querySelector('[role="dialog"]'));
-          return {
-            enabledClass: document.documentElement.classList.contains("canvas-for-claude-enabled"),
-            darkClass: document.documentElement.classList.contains("canvas-for-claude-dark"),
-            backdropTag: backdrop.tagName,
-            pointerEvents: bStyle.pointerEvents,
-            position: bStyle.position,
-            zIndex: bStyle.zIndex,
-            width: Math.round(backdrop.getBoundingClientRect().width),
-            height: Math.round(backdrop.getBoundingClientRect().height),
-            innerWidth: window.innerWidth,
-            innerHeight: window.innerHeight,
-            mediaTag: media.tagName,
-            mediaSrcPrefix: (media.getAttribute("src") || "").slice(0, 24),
-            mediaComplete: media.complete,
-            mediaNaturalWidth: media.naturalWidth,
-            mainBg: mainStyle.backgroundColor,
-            composerBg: composerStyle.backgroundColor,
-            composerRadius: composerStyle.borderRadius,
-            composerBackdropFilter: composerStyle.backdropFilter || composerStyle.webkitBackdropFilter || "",
-            dialogBg: dialogStyle.backgroundColor
-          };
-        })()`
-      );
-    }, 10000, 100, "backdrop injection");
+    const injectedState = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const backdrop = document.getElementById("canvas-for-claude-backdrop");
+            const media = document.getElementById("canvas-for-claude-media");
+            const grad = document.getElementById("canvas-for-claude-gradient");
+            const styleEl = document.getElementById("canvas-for-claude-styles");
+            if (!backdrop || !media || !grad || !styleEl) return null;
+            const bStyle = getComputedStyle(backdrop);
+            const mainStyle = getComputedStyle(document.querySelector("main"));
+            const composer = document.querySelector('[data-testid="composer"]');
+            const composerStyle = getComputedStyle(composer);
+            const dialogStyle = getComputedStyle(document.querySelector('[role="dialog"]'));
+            return {
+              enabledClass: document.documentElement.classList.contains("canvas-for-claude-enabled"),
+              darkClass: document.documentElement.classList.contains("canvas-for-claude-dark"),
+              backdropTag: backdrop.tagName,
+              pointerEvents: bStyle.pointerEvents,
+              position: bStyle.position,
+              zIndex: bStyle.zIndex,
+              width: Math.round(backdrop.getBoundingClientRect().width),
+              height: Math.round(backdrop.getBoundingClientRect().height),
+              innerWidth: window.innerWidth,
+              innerHeight: window.innerHeight,
+              mediaTag: media.tagName,
+              mediaSrcPrefix: (media.getAttribute("src") || "").slice(0, 24),
+              mainBg: mainStyle.backgroundColor,
+              composerBg: composerStyle.backgroundColor,
+              composerRadius: composerStyle.borderRadius,
+              composerBackdropFilter: composerStyle.backdropFilter || composerStyle.webkitBackdropFilter || "",
+              dialogBg: dialogStyle.backgroundColor
+            };
+          })()`
+        );
+      },
+      10000,
+      100,
+      "backdrop injection"
+    );
 
     assert.equal(injectedState.enabledClass, true, "Root enabled class missing");
     assert.equal(injectedState.darkClass, true, "Dark theme class missing");
@@ -432,41 +553,69 @@ async function runTests() {
     assert.equal(injectedState.height, injectedState.innerHeight);
     assert.equal(injectedState.mediaTag, "IMG");
     assert.ok(injectedState.mediaSrcPrefix.startsWith("data:image/"));
-    assert.equal(injectedState.mainBg, "rgba(0, 0, 0, 0)", "Main wrapper should be transparent");
-    assert.equal(injectedState.composerRadius, "24px", "Composer should have rounded pill border radius");
+    assert.equal(
+      injectedState.mainBg,
+      "rgba(0, 0, 0, 0)",
+      "Main wrapper should be transparent"
+    );
+    assert.equal(
+      injectedState.composerRadius,
+      "24px",
+      "Composer should have rounded pill border radius"
+    );
     assert.ok(
       injectedState.composerBackdropFilter.includes("blur("),
       `Expected frosted blur on composer, got: ${injectedState.composerBackdropFilter}`
     );
-    assert.notEqual(injectedState.dialogBg, "rgba(0, 0, 0, 0)", "Modal/dialog should preserve readability");
-    console.log("  ✓ Backdrop layer, DOM transparency, and composer pill styling verified");
+    assert.notEqual(
+      injectedState.dialogBg,
+      "rgba(0, 0, 0, 0)",
+      "Modal/dialog should preserve readability"
+    );
+    console.log(
+      "  ✓ Backdrop layer, DOM transparency, and composer pill styling verified"
+    );
 
-    console.log("[4/8] Opening popup.html & testing scope auto-selection, preset/sliders/video updates...");
+    console.log(
+      "[4/10] Opening popup.html & testing scope auto-selection, presets, sliders, sidebar frosting, upload, video..."
+    );
     const { targetId: popupTargetId } = await cdp.send("Target.createTarget", {
       url: `chrome-extension://${extensionId}/popup.html`
     });
-    const { sessionId: popupSession } = await cdp.send("Target.attachToTarget", {
-      targetId: popupTargetId,
-      flatten: true
-    });
+    const { sessionId: popupSession } = await cdp.send(
+      "Target.attachToTarget",
+      {
+        targetId: popupTargetId,
+        flatten: true
+      }
+    );
     await cdp.send("Runtime.enable", {}, popupSession);
 
-    const popupInit = await waitFor(async () => {
-      return cdp.evalInSession(
-        popupSession,
-        `(() => {
-          const tabChat = document.querySelector('[data-testid="scope-tab-chat"]');
-          const banner = document.querySelector('[data-testid="context-banner"]');
-          if (!tabChat || !banner) return null;
-          if (!banner.textContent.includes("Alpha Architecture Discussion")) return null;
-          return {
-            chatSelected: tabChat.getAttribute("aria-selected"),
-            bannerText: banner.textContent
-          };
-        })()`
-      );
-    }, 8000, 100, "popup chat context load");
-    assert.equal(popupInit.chatSelected, "true", "This Chat tab should auto-select on /chat/ URLs");
+    const popupInit = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          popupSession,
+          `(() => {
+            const tabChat = document.querySelector('[data-testid="scope-tab-chat"]');
+            const banner = document.querySelector('[data-testid="context-banner"]');
+            if (!tabChat || !banner) return null;
+            if (!banner.textContent.includes("Alpha Architecture Discussion")) return null;
+            return {
+              chatSelected: tabChat.getAttribute("aria-selected"),
+              bannerText: banner.textContent
+            };
+          })()`
+        );
+      },
+      8000,
+      100,
+      "popup chat context load"
+    );
+    assert.equal(
+      popupInit.chatSelected,
+      "true",
+      "This Chat tab should auto-select on /chat/ URLs"
+    );
 
     // Click Animated Aurora GIF preset in popup
     await cdp.evalInSession(
@@ -474,20 +623,25 @@ async function runTests() {
       `document.querySelector('[data-testid="preset-aurora"]').click()`
     );
 
-    const gifApplied = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const media = document.getElementById("canvas-for-claude-media");
-          return media && media.tagName === "IMG" && (media.getAttribute("src") || "").startsWith("data:image/gif")
-            ? media.getAttribute("src").slice(0, 32)
-            : null;
-        })()`
-      );
-    }, 6000, 100, "animated GIF preset update");
+    const gifApplied = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            return media && media.tagName === "IMG" && (media.getAttribute("src") || "").startsWith("data:image/gif")
+              ? media.getAttribute("src").slice(0, 32)
+              : null;
+          })()`
+        );
+      },
+      6000,
+      100,
+      "animated GIF preset update"
+    );
     assert.ok(gifApplied.startsWith("data:image/gif"));
 
-    // Update sliders (opacity, blur, gradient) via popup React inputs
+    // Update sliders (opacity, blur, gradient) in real time
     await cdp.evalInSession(
       popupSession,
       `(() => {
@@ -504,31 +658,143 @@ async function runTests() {
       })()`
     );
 
-    const sliderUpdated = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const media = document.getElementById("canvas-for-claude-media");
-          const grad = document.getElementById("canvas-for-claude-gradient");
-          if (!media || !grad) return null;
-          if (media.style.opacity !== "0.42" || media.style.filter !== "blur(18px)" || grad.style.opacity !== "0.77") {
-            return null;
-          }
-          return {
-            opacity: media.style.opacity,
-            filter: media.style.filter,
-            gradOpacity: grad.style.opacity
-          };
-        })()`
-      );
-    }, 6000, 100, "real-time slider application");
+    const sliderUpdated = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            const grad = document.getElementById("canvas-for-claude-gradient");
+            if (!media || !grad) return null;
+            if (media.style.opacity !== "0.42" || media.style.filter !== "blur(18px)" || grad.style.opacity !== "0.77") {
+              return null;
+            }
+            return {
+              opacity: media.style.opacity,
+              filter: media.style.filter,
+              gradOpacity: grad.style.opacity
+            };
+          })()`
+        );
+      },
+      6000,
+      100,
+      "real-time slider application"
+    );
     assert.deepEqual(sliderUpdated, {
       opacity: "0.42",
       filter: "blur(18px)",
       gradOpacity: "0.77"
     });
 
-    // Apply a custom MP4 video URL via popup Custom Web URL form
+    // Test Sidebar Style: Clean (0%), Frosted restore, and custom 80% frosting -> restore 45%
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="sidebar-mode-clean"]').click()`
+    );
+    const cleanSidebarState = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const sidebar = document.querySelector('[data-testid="sidebar"]');
+            const cs = getComputedStyle(sidebar);
+            const blur = cs.backdropFilter || cs.webkitBackdropFilter || "";
+            if (cs.backgroundColor !== "rgba(0, 0, 0, 0)" || blur !== "none") return null;
+            return { bg: cs.backgroundColor, blur };
+          })()`
+        ),
+      6000,
+      100,
+      "clean transparent sidebar mode"
+    );
+    assert.equal(cleanSidebarState.bg, "rgba(0, 0, 0, 0)");
+    assert.equal(cleanSidebarState.blur, "none");
+
+    const cleanLabel = await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="sidebar-frosting-value"]').textContent`
+    );
+    assert.equal(cleanLabel, "Clean (0%)");
+
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="sidebar-mode-frosted"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const sidebar = document.querySelector('[data-testid="sidebar"]');
+            const cs = getComputedStyle(sidebar);
+            const blur = cs.backdropFilter || cs.webkitBackdropFilter || "";
+            return blur.includes("blur(") && cs.backgroundColor !== "rgba(0, 0, 0, 0)"
+              ? { bg: cs.backgroundColor, blur }
+              : null;
+          })()`
+        ),
+      6000,
+      100,
+      "frosted sidebar restore"
+    );
+
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const el = document.querySelector('[data-testid="slider-sidebar-frosting"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(el, "80");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`
+    );
+    const highFrostState = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const sidebar = document.querySelector('[data-testid="sidebar"]');
+            const cs = getComputedStyle(sidebar);
+            const blur = cs.backdropFilter || cs.webkitBackdropFilter || "";
+            if (cs.backgroundColor !== "rgba(24, 24, 28, 0.52)" || !blur.includes("blur(19px)")) {
+              return null;
+            }
+            return { bg: cs.backgroundColor, blur };
+          })()`
+        ),
+      6000,
+      100,
+      "custom 80% sidebar frosting"
+    );
+    assert.equal(highFrostState.bg, "rgba(24, 24, 28, 0.52)");
+
+    // Restore 45% frosting on this chat
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const el = document.querySelector('[data-testid="slider-sidebar-frosting"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(el, "45");
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const sidebar = document.querySelector('[data-testid="sidebar"]');
+            return getComputedStyle(sidebar).backgroundColor === "rgba(24, 24, 28, 0.29)";
+          })()`
+        ),
+      6000,
+      100,
+      "restore 45% sidebar frosting"
+    );
+
+    // Apply custom MP4 video URL
     await cdp.evalInSession(
       popupSession,
       `(() => {
@@ -541,48 +807,60 @@ async function runTests() {
       })()`
     );
 
-    const videoApplied = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const media = document.getElementById("canvas-for-claude-media");
-          if (!media || media.tagName !== "VIDEO") return null;
-          return {
-            tagName: media.tagName,
-            src: media.getAttribute("src"),
-            autoplay: media.autoplay,
-            loop: media.loop,
-            muted: media.muted,
-            playsInline: media.playsInline
-          };
-        })()`
-      );
-    }, 6000, 100, "video wallpaper element");
+    const videoApplied = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            if (!media || media.tagName !== "VIDEO") return null;
+            return {
+              tagName: media.tagName,
+              src: media.getAttribute("src"),
+              autoplay: media.autoplay,
+              loop: media.loop,
+              muted: media.muted,
+              playsInline: media.playsInline
+            };
+          })()`
+        );
+      },
+      6000,
+      100,
+      "video wallpaper element"
+    );
     assert.equal(videoApplied.tagName, "VIDEO");
-    assert.equal(videoApplied.src, "https://media.example.test/ambient-loop.mp4");
+    assert.equal(
+      videoApplied.src,
+      "https://media.example.test/ambient-loop.mp4"
+    );
     assert.equal(videoApplied.autoplay, true);
     assert.equal(videoApplied.loop, true);
     assert.equal(videoApplied.muted, true);
     assert.equal(videoApplied.playsInline, true);
 
-    // Check Saved Backgrounds & Per-Chat Manager in popup
-    const managerCheck = await waitFor(async () => {
-      return cdp.evalInSession(
-        popupSession,
-        `(() => {
-          const saved = document.querySelector('[data-testid="saved-item-0"]');
-          const chatRow = document.querySelector('[data-testid="chat-override-chat:chat-alpha"]');
-          if (!saved || !chatRow) return null;
-          return {
-            hasSaved: true,
-            chatRowText: chatRow.textContent
-          };
-        })()`
-      );
-    }, 6000, 100, "saved background & per-chat manager entry");
+    const managerCheck = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          popupSession,
+          `(() => {
+            const saved = document.querySelector('[data-testid="saved-item-0"]');
+            const chatRow = document.querySelector('[data-testid="chat-override-chat:chat-alpha"]');
+            if (!saved || !chatRow) return null;
+            return {
+              hasSaved: true,
+              chatRowText: chatRow.textContent
+            };
+          })()`
+        );
+      },
+      6000,
+      100,
+      "saved background & per-chat manager entry"
+    );
     assert.ok(managerCheck.chatRowText.includes("Alpha Architecture Discussion"));
 
-    // Upload a local PNG media file via file input and verify data URL conversion + saved list addition
+    // Upload local PNG via file input
     await cdp.evalInSession(
       popupSession,
       `(() => {
@@ -597,55 +875,74 @@ async function runTests() {
       })()`
     );
 
-    const localUploadApplied = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const media = document.getElementById("canvas-for-claude-media");
-          return media && media.tagName === "IMG" && (media.getAttribute("src") || "").startsWith("data:image/png")
-            ? media.getAttribute("src")
-            : null;
-        })()`
-      );
-    }, 6000, 100, "local media data URL upload");
+    const localUploadApplied = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            return media && media.tagName === "IMG" && (media.getAttribute("src") || "").startsWith("data:image/png")
+              ? media.getAttribute("src")
+              : null;
+          })()`
+        );
+      },
+      6000,
+      100,
+      "local media data URL upload"
+    );
     assert.ok(localUploadApplied.startsWith("data:image/png;base64,"));
 
-    // Delete the newly uploaded saved item from Saved Backgrounds list, then re-apply MP4 URL for routing tests
-    await waitFor(async () => {
-      return cdp.evalInSession(
-        popupSession,
-        `Boolean(document.querySelector('[data-testid="saved-item-1"]'))`
-      );
-    }, 5000, 100, "two saved backgrounds present");
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `Boolean(document.querySelector('[data-testid="saved-item-1"]'))`
+        ),
+      5000,
+      100,
+      "two saved backgrounds present"
+    );
     await cdp.evalInSession(
       popupSession,
       `document.querySelector('[data-testid="saved-delete-0"]').click()`
     );
-    await waitFor(async () => {
-      return cdp.evalInSession(
-        popupSession,
-        `!document.querySelector('[data-testid="saved-item-1"]')`
-      );
-    }, 5000, 100, "saved background deletion");
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `!document.querySelector('[data-testid="saved-item-1"]')`
+        ),
+      5000,
+      100,
+      "saved background deletion"
+    );
 
-    // Apply MP4 URL again for chat-alpha before SPA routing check
     await cdp.evalInSession(
       popupSession,
       `document.querySelector('[data-testid="saved-item-0"] .saved-apply-btn').click()`
     );
-    await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const media = document.getElementById("canvas-for-claude-media");
-          return media && media.tagName === "VIDEO" ? true : null;
-        })()`
-      );
-    }, 5000, 100, "re-apply saved MP4 video");
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            return media && media.tagName === "VIDEO" ? true : null;
+          })()`
+        ),
+      5000,
+      100,
+      "re-apply saved MP4 video"
+    );
 
-    console.log("  ✓ Popup presets, GIF, local upload, video, sliders, saved list, and per-chat manager verified");
+    console.log(
+      "  ✓ Popup per-chat scope, presets, GIF, local upload, video, sliders, sidebar frosting, and saved list verified"
+    );
 
-    console.log("[5/8] Verifying SPA routing & per-chat wallpaper switching...");
+    console.log(
+      "[5/10] Verifying SPA routing & per-chat wallpaper switching..."
+    );
     await cdp.evalInSession(
       claudeSession,
       `(() => {
@@ -654,21 +951,25 @@ async function runTests() {
       })()`
     );
 
-    const switchedToBeta = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const media = document.getElementById("canvas-for-claude-media");
-          if (!media || media.tagName !== "IMG") return null;
-          return { tagName: media.tagName, opacity: media.style.opacity, filter: media.style.filter };
-        })()`
-      );
-    }, 6000, 100, "fallback to global default on chat-beta");
+    const switchedToBeta = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            if (!media || media.tagName !== "IMG") return null;
+            return { tagName: media.tagName, opacity: media.style.opacity, filter: media.style.filter };
+          })()`
+        );
+      },
+      6000,
+      100,
+      "fallback to global default on chat-beta"
+    );
     assert.equal(switchedToBeta.tagName, "IMG");
     assert.equal(switchedToBeta.opacity, "0.85");
     assert.equal(switchedToBeta.filter, "none");
 
-    // Verify /project/:id, /share/:id, / routes via GET_CHAT_CONTEXT from popup
     for (const [routePath, expectedKey] of [
       ["/project/proj-1", "project:proj-1"],
       ["/share/share-9", "share:share-9"],
@@ -686,44 +987,273 @@ async function runTests() {
           });
         })`
       );
-      assert.equal(ctxRes.chatKey, expectedKey, `Expected chatKey ${expectedKey} for ${routePath}`);
+      assert.equal(
+        ctxRes.chatKey,
+        expectedKey,
+        `Expected chatKey ${expectedKey} for ${routePath}`
+      );
     }
 
-    // Navigate back to chat-alpha and verify custom video wallpaper restores
     await cdp.evalInSession(
       claudeSession,
       `history.pushState({}, "", "/chat/chat-alpha")`
     );
-    const restoredAlpha = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `(() => {
-          const media = document.getElementById("canvas-for-claude-media");
-          return media && media.tagName === "VIDEO" ? media.getAttribute("src") : null;
-        })()`
-      );
-    }, 6000, 100, "restore chat-alpha video wallpaper");
+    const restoredAlpha = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            return media && media.tagName === "VIDEO" ? media.getAttribute("src") : null;
+          })()`
+        );
+      },
+      6000,
+      100,
+      "restore chat-alpha video wallpaper"
+    );
     assert.equal(restoredAlpha, "https://media.example.test/ambient-loop.mp4");
     console.log("  ✓ Per-chat, project, share, and home SPA routing verified");
 
-    console.log("[6/8] Verifying theme switching (dark -> light)...");
+    console.log(
+      "[6/10] Verifying composer wrapper transparency, ::before strips, and desktop/mobile frosted sidebars..."
+    );
+    const composerAudit = await cdp.evalInSession(
+      claudeSession,
+      `(async () => {
+        const styleEl = document.createElement("style");
+        styleEl.id = "test-composer-pseudo-style";
+        styleEl.textContent = ".test-pseudo-wrapper::before { content: ''; position: absolute; inset: 0; background-color: rgb(0, 0, 0); z-index: -1; }";
+        document.head.appendChild(styleEl);
+
+        const main = document.querySelector("main");
+        const host = document.createElement("div");
+        host.id = "modern-composer-host";
+        host.innerHTML = \`
+          <div class="composer-outer-rect" style="background: rgb(20, 20, 20);">
+            <form class="composer-form-rect">
+              <div class="composer-inner-rect">
+                <div class="composer-pill-rounded" data-composer-surface style="border-radius: 28px; min-height: 52px;">
+                  <div id="prompt-textarea-2" contenteditable="true">Ask Claude</div>
+                </div>
+              </div>
+            </form>
+          </div>
+          <div class="composer-outer-no-attr" style="background: rgb(20, 20, 20);">
+            <form class="composer-form-no-attr">
+              <div class="composer-pill-no-attr" style="border-radius: 28px; min-height: 52px;">
+                <textarea placeholder="Ask Claude"></textarea>
+              </div>
+            </form>
+          </div>
+          <footer>
+            <span aria-hidden="true" class="test-strip" style="position: absolute; inset-inline: 0; bottom: 0; height: 24px; background: rgb(0, 0, 0);"></span>
+            <div class="test-pseudo-wrapper" style="position: relative;">
+              <form class="test-rounded-form" style="border-radius: 28px; min-height: 52px; background: rgb(33, 33, 33);">
+                <textarea placeholder="Ask Claude"></textarea>
+              </form>
+            </div>
+          </footer>
+        \`;
+        main.appendChild(host);
+        await new Promise((r) => setTimeout(r, 250));
+
+        const res = {
+          outerRectBg: getComputedStyle(host.querySelector(".composer-outer-rect")).backgroundColor,
+          formRectBg: getComputedStyle(host.querySelector(".composer-form-rect")).backgroundColor,
+          innerRectBg: getComputedStyle(host.querySelector(".composer-inner-rect")).backgroundColor,
+          pillBg: getComputedStyle(host.querySelector(".composer-pill-rounded")).backgroundColor,
+          outerNoAttrBg: getComputedStyle(host.querySelector(".composer-outer-no-attr")).backgroundColor,
+          formNoAttrBg: getComputedStyle(host.querySelector(".composer-form-no-attr")).backgroundColor,
+          pillNoAttrBg: getComputedStyle(host.querySelector(".composer-pill-no-attr")).backgroundColor,
+          stripBg: getComputedStyle(host.querySelector(".test-strip")).backgroundColor,
+          pseudoBg: getComputedStyle(host.querySelector(".test-pseudo-wrapper"), "::before").backgroundColor,
+          roundedFormBg: getComputedStyle(host.querySelector(".test-rounded-form")).backgroundColor
+        };
+
+        host.remove();
+        styleEl.remove();
+        return res;
+      })()`
+    );
+    assert.equal(composerAudit.outerRectBg, "rgba(0, 0, 0, 0)");
+    assert.equal(composerAudit.formRectBg, "rgba(0, 0, 0, 0)");
+    assert.equal(composerAudit.innerRectBg, "rgba(0, 0, 0, 0)");
+    assert.notEqual(composerAudit.pillBg, "rgba(0, 0, 0, 0)");
+    assert.equal(composerAudit.outerNoAttrBg, "rgba(0, 0, 0, 0)");
+    assert.equal(composerAudit.formNoAttrBg, "rgba(0, 0, 0, 0)");
+    assert.notEqual(composerAudit.pillNoAttrBg, "rgba(0, 0, 0, 0)");
+    assert.equal(composerAudit.stripBg, "rgba(0, 0, 0, 0)");
+    assert.equal(composerAudit.pseudoBg, "rgba(0, 0, 0, 0)");
+    assert.notEqual(composerAudit.roundedFormBg, "rgba(0, 0, 0, 0)");
+
+    const sidebarAudit = await cdp.evalInSession(
+      claudeSession,
+      `(async () => {
+        const styleEl = document.createElement("style");
+        styleEl.id = "test-modern-sidebar-style";
+        styleEl.textContent = \`
+          #modern-sidebar-host [data-testid="sidebar"] {
+            width: 260px;
+            height: 500px;
+          }
+          .sidebar-scroll-fade::before {
+            content: "";
+            position: absolute;
+            inset-inline: 0;
+            top: 0;
+            height: 20px;
+            background: rgb(22, 22, 22);
+          }
+        \`;
+        document.head.appendChild(styleEl);
+
+        const appShell = document.createElement("div");
+        appShell.id = "modern-sidebar-host";
+        appShell.style.backgroundColor = "rgb(22, 22, 22)";
+        appShell.innerHTML = \`
+          <div class="shell-inner" style="background-color: rgb(22, 22, 22);">
+            <aside data-testid="sidebar" style="background-color: rgb(22, 22, 22);">
+              <div class="sidebar-inner-wrapper" style="display: flex; flex-direction: column; height: 100%; background-color: rgb(22, 22, 22);">
+                <nav aria-label="Chat history" style="display: flex; flex-direction: column; height: 100%; background-color: rgb(22, 22, 22);">
+                  <div class="sticky-header-wrap bg-bg-100" style="background-color: rgb(14, 14, 14); height: 40px;">
+                    <div id="sidebar-header" style="display: flex; justify-content: space-between; background-color: rgb(14, 14, 14);">
+                      <a href="/" aria-label="Home">Claude</a>
+                      <button type="button" aria-label="Close sidebar">X</button>
+                    </div>
+                  </div>
+                  <div class="sidebar-scroll-fade" style="position: relative; flex: 1; overflow-y: auto; background-color: rgb(22, 22, 22); min-height: 180px;">
+                    <div class="history-section-sticky" style="position: sticky; top: 0; height: 28px; background-color: rgb(22, 22, 22);">Recents</div>
+                    <div class="chat-row-group" style="border-radius: 8px; height: 36px; background-color: rgb(40, 40, 40);">
+                      <a href="/chat/one">Systems Notes</a>
+                      <button type="button" aria-label="Options">...</button>
+                    </div>
+                  </div>
+                  <div class="sidebar-footer-wrap" style="background-color: rgb(22, 22, 22); height: 90px;">
+                    <button type="button" class="profile-btn" style="border-radius: 8px; height: 40px; background-color: transparent;">
+                      <span class="avatar-badge" style="display: inline-block; width: 28px; height: 28px; border-radius: 9999px; background-color: rgb(217, 119, 87);">AS</span>
+                      <span>Aryan Sinha</span>
+                    </button>
+                  </div>
+                  <div role="menu" class="sidebar-context-menu" style="background-color: rgb(42, 42, 42);">Rename / Delete</div>
+                </nav>
+              </div>
+            </aside>
+          </div>
+          <div class="popover-scrim" style="position: fixed; inset: 0; width: 100vw; height: 100vh; background-color: rgba(0, 0, 0, 0.5);">
+            <div data-testid="mobile-sidebar" role="dialog" style="width: 260px; height: 480px; background-color: rgb(22, 22, 22);">
+              <nav aria-label="Chat history" style="height: 100%; background-color: rgb(22, 22, 22);">
+                <a href="/chat/mobile-1">Mobile Chat</a>
+              </nav>
+            </div>
+          </div>
+          <div id="settings-modal" role="dialog" style="width: 300px; height: 200px; background-color: rgb(40, 40, 40);">
+            <nav aria-label="Settings tabs" style="background-color: rgb(45, 45, 45);">Settings Nav</nav>
+          </div>
+        \`;
+        document.body.appendChild(appShell);
+        await new Promise((r) => setTimeout(r, 250));
+
+        const root = appShell.querySelector('[data-testid="sidebar"]');
+        const rootCs = getComputedStyle(root);
+        const mobileCs = getComputedStyle(appShell.querySelector('[data-testid="mobile-sidebar"]'));
+        const res = {
+          rootBg: rootCs.backgroundColor,
+          rootBlur: rootCs.backdropFilter || rootCs.webkitBackdropFilter || "",
+          shellInnerBg: getComputedStyle(appShell.querySelector(".shell-inner")).backgroundColor,
+          innerWrapBg: getComputedStyle(appShell.querySelector(".sidebar-inner-wrapper")).backgroundColor,
+          navBg: getComputedStyle(appShell.querySelector('[data-testid="sidebar"] nav')).backgroundColor,
+          navBlur: getComputedStyle(appShell.querySelector('[data-testid="sidebar"] nav')).backdropFilter,
+          headerWrapBg: getComputedStyle(appShell.querySelector(".sticky-header-wrap")).backgroundColor,
+          headerElBg: getComputedStyle(appShell.querySelector("#sidebar-header")).backgroundColor,
+          scrollWrapBg: getComputedStyle(appShell.querySelector(".sidebar-scroll-fade")).backgroundColor,
+          scrollPseudoBg: getComputedStyle(appShell.querySelector(".sidebar-scroll-fade"), "::before").backgroundColor,
+          stickySecBg: getComputedStyle(appShell.querySelector(".history-section-sticky")).backgroundColor,
+          footerWrapBg: getComputedStyle(appShell.querySelector(".sidebar-footer-wrap")).backgroundColor,
+          chatRowBg: getComputedStyle(appShell.querySelector(".chat-row-group")).backgroundColor,
+          avatarBg: getComputedStyle(appShell.querySelector(".avatar-badge")).backgroundColor,
+          menuBg: getComputedStyle(appShell.querySelector(".sidebar-context-menu")).backgroundColor,
+          scrimBg: getComputedStyle(appShell.querySelector(".popover-scrim")).backgroundColor,
+          mobileBg: mobileCs.backgroundColor,
+          mobileNavBg: getComputedStyle(appShell.querySelector('[data-testid="mobile-sidebar"] nav')).backgroundColor,
+          modalBg: getComputedStyle(appShell.querySelector("#settings-modal")).backgroundColor,
+          modalNavBg: getComputedStyle(appShell.querySelector("#settings-modal nav")).backgroundColor
+        };
+
+        appShell.remove();
+        styleEl.remove();
+        return res;
+      })()`
+    );
+
+    assert.equal(sidebarAudit.rootBg, "rgba(24, 24, 28, 0.29)");
+    assert.ok(sidebarAudit.rootBlur.includes("blur(11px)"));
+    assert.equal(sidebarAudit.shellInnerBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.innerWrapBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.navBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.navBlur, "none");
+    assert.equal(sidebarAudit.headerWrapBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.headerElBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.scrollWrapBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.scrollPseudoBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.stickySecBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.footerWrapBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.chatRowBg, "rgb(40, 40, 40)");
+    assert.equal(sidebarAudit.avatarBg, "rgb(217, 119, 87)");
+    assert.notEqual(sidebarAudit.menuBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.scrimBg, "rgba(0, 0, 0, 0.5)");
+    assert.equal(sidebarAudit.mobileBg, "rgba(24, 24, 28, 0.29)");
+    assert.equal(sidebarAudit.mobileNavBg, "rgba(0, 0, 0, 0)");
+    assert.notEqual(sidebarAudit.modalBg, "rgba(0, 0, 0, 0)");
+    assert.equal(sidebarAudit.modalNavBg, "rgb(45, 45, 45)");
+    console.log(
+      "  ✓ Composer wrapper transparency & unified frosted desktop/mobile sidebars verified"
+    );
+
+    console.log("[7/10] Verifying theme switching (dark -> light -> dark)...");
     await cdp.evalInSession(
       claudeSession,
       `(() => {
         document.documentElement.classList.remove("dark");
         document.documentElement.classList.add("light");
+        document.documentElement.setAttribute("data-theme", "light");
       })()`
     );
-    const lightApplied = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `document.documentElement.classList.contains("canvas-for-claude-light")`
-      );
-    }, 5000, 100, "light theme class");
+    const lightApplied = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `document.documentElement.classList.contains("canvas-for-claude-light")`
+        ),
+      5000,
+      100,
+      "light theme class"
+    );
     assert.equal(lightApplied, true);
+
+    await cdp.evalInSession(
+      claudeSession,
+      `(() => {
+        document.documentElement.classList.remove("light");
+        document.documentElement.classList.add("dark");
+        document.documentElement.setAttribute("data-theme", "dark");
+      })()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `document.documentElement.classList.contains("canvas-for-claude-dark")`
+        ),
+      5000,
+      100,
+      "dark theme restore"
+    );
     console.log("  ✓ Light/dark theme synchronization verified");
 
-    console.log("[7/8] Verifying MutationObserver DOM recovery & enable/disable toggle...");
+    console.log(
+      "[8/10] Verifying MutationObserver DOM recovery, enable/disable toggle & reset..."
+    );
     await cdp.evalInSession(
       claudeSession,
       `(() => {
@@ -733,91 +1263,196 @@ async function runTests() {
       })()`
     );
 
-    const recovered = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `Boolean(
-          document.getElementById("canvas-for-claude-backdrop") &&
-          document.getElementById("canvas-for-claude-media") &&
-          document.getElementById("canvas-for-claude-styles") &&
-          document.documentElement.classList.contains("canvas-for-claude-enabled")
-        )`
-      );
-    }, 5000, 100, "DOM mutation recovery");
+    const recovered = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `Boolean(
+            document.getElementById("canvas-for-claude-backdrop") &&
+            document.getElementById("canvas-for-claude-media") &&
+            document.getElementById("canvas-for-claude-styles") &&
+            document.documentElement.classList.contains("canvas-for-claude-enabled")
+          )`
+        ),
+      5000,
+      100,
+      "DOM mutation recovery"
+    );
     assert.equal(recovered, true);
 
-    // Disable via popup toggle and verify clean teardown
     await cdp.evalInSession(
       popupSession,
       `document.querySelector('[data-testid="enable-toggle"]').click()`
     );
-    const tornDown = await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `Boolean(
-          !document.getElementById("canvas-for-claude-backdrop") &&
-          !document.getElementById("canvas-for-claude-styles") &&
-          !document.documentElement.classList.contains("canvas-for-claude-enabled")
-        )`
-      );
-    }, 5000, 100, "clean disable teardown");
+    const tornDown = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `Boolean(
+            !document.getElementById("canvas-for-claude-backdrop") &&
+            !document.getElementById("canvas-for-claude-styles") &&
+            !document.documentElement.classList.contains("canvas-for-claude-enabled") &&
+            document.querySelectorAll("[data-canvas-claude-composer], [data-canvas-claude-composer-wrapper], [data-canvas-claude-ancestor]").length === 0
+          )`
+        ),
+      5000,
+      100,
+      "clean disable teardown"
+    );
     assert.equal(tornDown, true);
 
-    // Re-enable and verify Reset This Chat to Default + Clear All buttons
     await cdp.evalInSession(
       popupSession,
       `document.querySelector('[data-testid="enable-toggle"]').click()`
     );
-    await waitFor(async () => {
-      return cdp.evalInSession(
-        claudeSession,
-        `Boolean(document.getElementById("canvas-for-claude-backdrop"))`
-      );
-    }, 5000, 100, "re-enable backdrop");
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `Boolean(document.getElementById("canvas-for-claude-backdrop"))`
+        ),
+      5000,
+      100,
+      "re-enable backdrop"
+    );
 
     await cdp.evalInSession(
       popupSession,
       `document.querySelector('[data-testid="reset-this-chat-btn"]').click()`
     );
-    const resetWorked = await waitFor(async () => {
-      return cdp.evalInSession(
-        popupSession,
-        `!document.querySelector('[data-testid="chat-override-chat:chat-alpha"]')`
-      );
-    }, 5000, 100, "reset chat override");
+    const resetWorked = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `!document.querySelector('[data-testid="chat-override-chat:chat-alpha"]')`
+        ),
+      5000,
+      100,
+      "reset chat override"
+    );
     assert.equal(resetWorked, true);
+    console.log(
+      "  ✓ DOM mutation recovery, toggle teardown, and per-chat reset verified"
+    );
 
-    console.log("  ✓ DOM mutation recovery, toggle teardown, and reset controls verified");
+    console.log(
+      "[9/10] Benchmarking Claude streaming & typing lag (250 rapid streaming mutations + sidebar stability)..."
+    );
+    await cdp.send("Target.activateTarget", { targetId: claudeTargetId });
+    const perfResult = await cdp.evalInSession(
+      claudeSession,
+      `(async () => {
+        const nav = document.querySelector('[data-testid="sidebar"] nav');
+        for (let i = 0; i < 120; i++) {
+          const a = document.createElement("a");
+          a.href = "/chat/hist-" + i;
+          a.textContent = "Conversation history item #" + i;
+          nav.appendChild(a);
+        }
 
-    console.log("[8/8] Verifying Options page renders README.md via marked...");
-    const { targetId: optionsTargetId } = await cdp.send("Target.createTarget", {
-      url: `chrome-extension://${extensionId}/options.html`
-    });
-    const { sessionId: optionsSession } = await cdp.send("Target.attachToTarget", {
-      targetId: optionsTargetId,
-      flatten: true
-    });
+        let sidebarAttributeMutations = 0;
+        const sidebarSpy = new MutationObserver((list) => {
+          sidebarAttributeMutations += list.length;
+        });
+        sidebarSpy.observe(document.querySelector('[data-testid="sidebar"]'), {
+          attributes: true,
+          subtree: true
+        });
+
+        const yieldTask = () => new Promise((r) => {
+          const mc = new MessageChannel();
+          mc.port1.onmessage = r;
+          mc.port2.postMessage(null);
+        });
+
+        const assistantP = document.querySelector('[data-testid="assistant-message"] .markdown p');
+        const promptInput = document.querySelector('[data-testid="chat-input"]');
+        const start = performance.now();
+
+        for (let i = 0; i < 250; i++) {
+          const span = document.createElement("span");
+          span.textContent = " token" + i;
+          assistantP.appendChild(span);
+          if (i % 10 === 0) {
+            promptInput.textContent = "drafting " + i;
+          }
+          await yieldTask();
+        }
+
+        await new Promise((r) => setTimeout(r, 200));
+        const elapsedMs = performance.now() - start;
+        sidebarSpy.disconnect();
+
+        return {
+          elapsedMs: Math.round(elapsedMs),
+          sidebarAttributeMutations,
+          backdropPresent: Boolean(document.getElementById("canvas-for-claude-backdrop"))
+        };
+      })()`
+    );
+    assert.equal(perfResult.backdropPresent, true);
+    assert.equal(
+      perfResult.sidebarAttributeMutations,
+      0,
+      `Expected 0 sidebar attribute mutations during streaming, got ${perfResult.sidebarAttributeMutations}`
+    );
+    assert.ok(
+      perfResult.elapsedMs < 3000,
+      `Streaming benchmark took too long: ${perfResult.elapsedMs}ms`
+    );
+    console.log(
+      `  ✓ Streaming benchmark passed (250 chunks in ${perfResult.elapsedMs}ms, 0 sidebar attribute churn)`
+    );
+
+    console.log(
+      "[10/10] Verifying Options page renders README.md via marked..."
+    );
+    const { targetId: optionsTargetId } = await cdp.send(
+      "Target.createTarget",
+      {
+        url: `chrome-extension://${extensionId}/options.html`
+      }
+    );
+    const { sessionId: optionsSession } = await cdp.send(
+      "Target.attachToTarget",
+      {
+        targetId: optionsTargetId,
+        flatten: true
+      }
+    );
     await cdp.send("Runtime.enable", {}, optionsSession);
 
-    const optionsContent = await waitFor(async () => {
-      return cdp.evalInSession(
-        optionsSession,
-        `(() => {
-          const el = document.querySelector('[data-testid="options-readme"]');
-          if (!el) return null;
-          const h1 = el.querySelector("h1")?.textContent || "";
-          const h2s = Array.from(el.querySelectorAll("h2")).map((n) => n.textContent);
-          return { h1, h2s };
-        })()`
-      );
-    }, 6000, 100, "options README render");
+    const optionsContent = await waitFor(
+      async () => {
+        return cdp.evalInSession(
+          optionsSession,
+          `(() => {
+            const el = document.querySelector('[data-testid="options-readme"]');
+            if (!el) return null;
+            const h1 = el.querySelector("h1")?.textContent || "";
+            const h2s = Array.from(el.querySelectorAll("h2")).map((n) => n.textContent);
+            const imgSrc = el.querySelector("img")?.getAttribute("src") || "";
+            return { h1, h2s, imgSrc };
+          })()`
+        );
+      },
+      6000,
+      100,
+      "options README render"
+    );
 
     assert.equal(optionsContent.h1, "Canvas for Claude");
     assert.ok(optionsContent.h2s.includes("Features"));
     assert.ok(optionsContent.h2s.includes("Privacy & Permissions"));
+    assert.ok(optionsContent.h2s.includes("Browser Installation Guide"));
+    assert.ok(
+      optionsContent.imgSrc.startsWith(
+        "https://raw.githubusercontent.com/AryanTechie-007/Canvas-for-Claude/main/assets/"
+      )
+    );
     console.log("  ✓ Options page README rendering verified");
 
-    console.log("\nALL BROWSER TESTS PASSED.");
+    console.log("\nALL BROWSER TESTS PASSED (10/10).");
   } finally {
     await cleanup();
   }

@@ -6,17 +6,21 @@ import "./options.css";
 
 export default function OptionsPage() {
   const renderedHtml = useMemo(() => {
-    return marked.parse(readmeMarkdown, {
+    const html = marked.parse(readmeMarkdown, {
       async: false,
       gfm: true,
       breaks: false
-    });
+    }) as string;
+    return html.replace(
+      /src="(?:\.\/)?assets\//g,
+      'src="https://raw.githubusercontent.com/AryanTechie-007/Canvas-for-Claude/main/assets/'
+    );
   }, []);
 
   const manifestVersion =
     typeof chrome !== "undefined" && chrome.runtime?.getManifest
       ? chrome.runtime.getManifest().version
-      : "1.0.0";
+      : "2.0.0";
 
   return (
     <main className="options-container">

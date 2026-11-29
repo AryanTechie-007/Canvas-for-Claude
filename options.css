@@ -129,6 +129,11 @@ body {
   text-decoration: underline;
 }
 
+.markdown-body img {
+  max-width: 100%;
+  border-radius: 12px;
+}
+
 .markdown-body code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.9em;
@@ -156,4 +161,17 @@ body {
 .markdown-body ul,
 .markdown-body ol {
   padding-left: 22px;
+}
+
+.markdown-body table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 16px 0;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--border);
+  padding: 8px 12px;
+  text-align: left;
 }

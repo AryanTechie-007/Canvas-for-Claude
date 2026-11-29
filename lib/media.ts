@@ -34,7 +34,8 @@ export function isValidBackdropUrl(rawUrl: string): boolean {
     lower.startsWith("http://") ||
     lower.startsWith("data:image/") ||
     lower.startsWith("data:video/") ||
-    lower.startsWith("chrome-extension://")
+    lower.startsWith("chrome-extension://") ||
+    lower.startsWith("moz-extension://")
   ) {
     return true;
   }
