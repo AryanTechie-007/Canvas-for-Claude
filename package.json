@@ -1,8 +1,8 @@
 {
   "name": "canvas-for-claude",
   "displayName": "Canvas for Claude",
-  "version": "2.0.0",
-  "description": "Transform Claude.ai into a customizable zero-lag workspace with per-chat wallpapers, bundled presets, local media uploads, custom URLs, customizable sidebar frosting, and real-time visual controls.",
+  "version": "3.0.0",
+  "description": "Transform Claude.ai into a customizable zero-lag workspace with per-chat wallpapers, wallpaper filters, one-click theme profiles, Alt+Shift+C quick toggle, custom fonts & text colors, and frosted sidebars.",
   "author": "AryanTechie-007",
   "homepage": "https://github.com/AryanTechie-007/Canvas-for-Claude",
   "repository": {
@@ -38,7 +38,7 @@
     "typescript": "5.8.2"
   },
   "manifest": {
-    "version_name": "v2.0",
+    "version_name": "v3.0.0",
     "permissions": [
       "storage",
       "unlimitedStorage"
@@ -46,6 +46,15 @@
     "host_permissions": [
       "https://claude.ai/*"
     ],
+    "commands": {
+      "toggle-canvas": {
+        "suggested_key": {
+          "default": "Alt+Shift+C",
+          "mac": "Alt+Shift+C"
+        },
+        "description": "Toggle Canvas for Claude on or off"
+      }
+    },
     "browser_specific_settings": {
       "gecko": {
         "id": "canvas-for-claude@aryantechie-007.github.io",

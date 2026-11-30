@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * End-to-end Chromium Manifest V3, Firefox Manifest V2, CDP, and zero-lag
- * streaming verification suite for Canvas for Claude v2.0.
+ * streaming verification suite for Canvas for Claude v3.0.0.
  */
 
 const assert = require("node:assert/strict");
@@ -178,8 +178,8 @@ function buildMockClaudeHtml(
     .bg-bg-100 { background-color: rgb(31, 30, 36); }
     aside[data-testid="sidebar"] { width: 260px; background-color: rgb(23, 22, 28); }
     main { flex: 1; min-height: 100vh; display: flex; flex-direction: column; justify-content: space-between; padding: 24px; background-color: rgb(31, 30, 36); }
-    [role="dialog"] { background-color: rgb(42, 40, 48); padding: 16px; border-radius: 12px; }
-    [data-testid="composer"] { background-color: rgb(45, 43, 52); border-radius: 8px; padding: 12px 16px; }
+    [role="dialog"] { background-color: rgb(42, 40, 48); padding: 16px; border-radius: 12px; color: rgb(244, 242, 237); }
+    [data-testid="composer"] { background-color: rgb(45, 43, 52); border-radius: 8px; padding: 12px 16px; color: rgb(244, 242, 237); }
   </style>
 </head>
 <body class="bg-bg-100 dark">
@@ -235,6 +235,16 @@ function verifyBuilds() {
     manifest.browser_specific_settings,
     undefined,
     "Chromium manifest should not contain browser_specific_settings"
+  );
+  assert.ok(
+    manifest.background?.service_worker &&
+      fs.existsSync(path.join(DIST_DIR, manifest.background.service_worker)),
+    "Chromium MV3 build missing background service worker file"
+  );
+  assert.equal(
+    manifest.commands?.["toggle-canvas"]?.suggested_key?.default,
+    "Alt+Shift+C",
+    "Chromium manifest missing Alt+Shift+C toggle-canvas command"
   );
 
   const versionParts = String(manifest.version || "").split(".");
@@ -320,6 +330,22 @@ function verifyBuilds() {
   assert.ok(
     ffManifest.browser_action?.default_popup,
     "Missing Firefox browser_action.default_popup"
+  );
+  assert.ok(
+    Array.isArray(ffManifest.background?.scripts) &&
+      ffManifest.background.scripts.length > 0,
+    "Missing Firefox MV2 background scripts"
+  );
+  for (const bgScript of ffManifest.background.scripts) {
+    assert.ok(
+      fs.existsSync(path.join(ffDistDir, bgScript)),
+      `Missing Firefox background script ${bgScript}`
+    );
+  }
+  assert.equal(
+    ffManifest.commands?.["toggle-canvas"]?.suggested_key?.default,
+    "Alt+Shift+C",
+    "Firefox manifest missing Alt+Shift+C toggle-canvas command"
   );
   for (const jsFile of ffManifest.content_scripts?.[0]?.js || []) {
     assert.ok(
@@ -459,7 +485,11 @@ async function runTests() {
               requestId: params.requestId,
               responseCode: 200,
               responseHeaders: [
-                { name: "Content-Type", value: "text/html; charset=utf-8" }
+                { name: "Content-Type", value: "text/html; charset=utf-8" },
+                {
+                  name: "Content-Security-Policy",
+                  value: "font-src 'self' https://claude.ai;"
+                }
               ],
               body: Buffer.from(body, "utf8").toString("base64")
             },
@@ -577,7 +607,7 @@ async function runTests() {
     );
 
     console.log(
-      "[4/10] Opening popup.html & testing scope auto-selection, presets, sliders, sidebar frosting, upload, video..."
+      "[4/10] Opening popup.html & testing scope, tabs, quick toggle, Alt+Shift+C, filters, sidebar, text color, fonts, profiles, upload, video..."
     );
     const { targetId: popupTargetId } = await cdp.send("Target.createTarget", {
       url: `chrome-extension://${extensionId}/popup.html`
@@ -687,6 +717,164 @@ async function runTests() {
       gradOpacity: "0.77"
     });
 
+    // Verify Backdrop tab height fits <= 600px and test Quick Toggle + Alt+Shift+C shortcut
+    const backdropTabHeight = await cdp.evalInSession(
+      popupSession,
+      `document.querySelector(".popup-shell").getBoundingClientRect().height`
+    );
+    assert.ok(
+      backdropTabHeight <= 600,
+      `Backdrop tab overflowed max 600px height: ${backdropTabHeight}`
+    );
+
+    const quickToggleInitial = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `document.querySelector('[data-testid="canvas-quick-toggle"]')?.textContent || null`
+        ),
+      5000,
+      100,
+      "on-page quick toggle button"
+    );
+    assert.equal(quickToggleInitial, "Canvas On");
+
+    // Click on-page Quick Toggle pill directly to pause Canvas Mode without opening popup
+    await cdp.evalInSession(
+      claudeSession,
+      `document.querySelector('[data-testid="canvas-quick-toggle"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `!document.getElementById("canvas-for-claude-backdrop") && document.querySelector('[data-testid="canvas-quick-toggle"]')?.textContent === "Canvas Off"`
+        ),
+      5000,
+      100,
+      "on-page quick toggle OFF"
+    );
+
+    // Trigger Alt+Shift+C keyboard shortcut on page to restore Canvas Mode cleanly
+    await cdp.evalInSession(
+      claudeSession,
+      `window.dispatchEvent(new KeyboardEvent("keydown", { key: "C", code: "KeyC", altKey: true, shiftKey: true, bubbles: true, cancelable: true }))`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `Boolean(document.getElementById("canvas-for-claude-backdrop")) && document.querySelector('[data-testid="canvas-quick-toggle"]')?.textContent === "Canvas On"`
+        ),
+      5000,
+      100,
+      "Alt+Shift+C keyboard shortcut toggle ON"
+    );
+
+    // Verify Quick Toggle visibility setting hides and restores the floating pill
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="quick-toggle-switch"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `!document.querySelector('[data-testid="canvas-quick-toggle"]')`
+        ),
+      5000,
+      100,
+      "hide on-page quick toggle setting"
+    );
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="quick-toggle-switch"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `Boolean(document.querySelector('[data-testid="canvas-quick-toggle"]'))`
+        ),
+      5000,
+      100,
+      "restore on-page quick toggle setting"
+    );
+
+    // Switch to Filters & Style tab
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="tab-style"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `Boolean(document.querySelector('[data-testid="slider-brightness"]'))`
+        ),
+      4000,
+      100,
+      "Filters & Style tab open"
+    );
+    const styleTabHeight = await cdp.evalInSession(
+      popupSession,
+      `document.querySelector(".popup-shell").getBoundingClientRect().height`
+    );
+    assert.ok(
+      styleTabHeight <= 600,
+      `Filters & Style tab overflowed max 600px height: ${styleTabHeight}`
+    );
+
+    // Test Wallpaper Filters (Brightness, Contrast, Saturation, Grayscale) + Reset Filters
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        function setSlider(testId, val) {
+          const el = document.querySelector('[data-testid="' + testId + '"]');
+          const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+          setter.call(el, String(val));
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+        }
+        setSlider("slider-brightness", 135);
+        setSlider("slider-contrast", 120);
+        setSlider("slider-saturation", 150);
+        setSlider("slider-grayscale", 40);
+      })()`
+    );
+    const filteredMediaState = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const f = document.getElementById("canvas-for-claude-media")?.style.filter || "";
+            return f.includes("grayscale(40%)") && f.includes("brightness(135%)") ? f : null;
+          })()`
+        ),
+      5000,
+      100,
+      "wallpaper filter composition"
+    );
+    assert.equal(
+      filteredMediaState,
+      "blur(18px) brightness(135%) contrast(120%) saturate(150%) grayscale(40%)"
+    );
+
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="filters-reset"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `document.getElementById("canvas-for-claude-media")?.style.filter === "blur(18px)"`
+        ),
+      5000,
+      100,
+      "reset wallpaper filters"
+    );
+
     // Test Sidebar Style: Clean (0%), Frosted restore, and custom 80% frosting -> restore 45%
     await cdp.evalInSession(
       popupSession,
@@ -794,6 +982,648 @@ async function runTests() {
       "restore 45% sidebar frosting"
     );
 
+    // Test Custom Page Text Color (Default -> Mint Swatch -> Header Scrim Audit -> Color Picker -> Hex Input -> Reset -> Re-apply Mint)
+    const defaultTextState = await cdp.evalInSession(
+      claudeSession,
+      `(() => ({
+        hasCustomTextClass: document.documentElement.classList.contains("canvas-for-claude-custom-text"),
+        cssVar: document.documentElement.style.getPropertyValue("--canvas-text-color"),
+        assistantColor: getComputedStyle(document.querySelector('[data-testid="assistant-message"] .markdown p')).color
+      }))()`
+    );
+    assert.equal(defaultTextState.hasCustomTextClass, false);
+    assert.equal(defaultTextState.cssVar, "");
+    assert.equal(defaultTextState.assistantColor, "rgb(244, 242, 237)");
+
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="text-color-swatch-mint"]').click()`
+    );
+    const mintTextState = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            if (!document.documentElement.classList.contains("canvas-for-claude-custom-text")) return null;
+            const md = document.querySelector('[data-testid="assistant-message"] .markdown');
+            let pre = md.querySelector("pre.test-code-block");
+            if (!pre) {
+              pre = document.createElement("pre");
+              pre.className = "test-code-block";
+              pre.style.color = "rgb(167, 243, 208)";
+              pre.innerHTML = "<code>const x = 1;</code>";
+              md.appendChild(pre);
+            }
+            const assistantColor = getComputedStyle(md.querySelector("p")).color;
+            if (assistantColor !== "rgb(126, 232, 201)") return null;
+            const res = {
+              cssVar: document.documentElement.style.getPropertyValue("--canvas-text-color"),
+              userColor: getComputedStyle(document.querySelector('[data-testid="user-message"]')).color,
+              assistantColor,
+              headerColor: getComputedStyle(document.querySelector('header[data-testid="page-header"]')).color,
+              sidebarLinkColor: getComputedStyle(document.querySelector('nav[aria-label="Chat history"] a')).color,
+              dialogColor: getComputedStyle(document.querySelector('[role="dialog"]')).color,
+              composerColor: getComputedStyle(document.querySelector('[data-testid="chat-input"]')).color,
+              preColor: getComputedStyle(pre.querySelector("code")).color
+            };
+            pre.remove();
+            return res;
+          })()`
+        ),
+      6000,
+      100,
+      "mint preset text color"
+    );
+    assert.equal(mintTextState.cssVar, "#7ee8c9");
+    assert.equal(mintTextState.userColor, "rgb(126, 232, 201)");
+    assert.equal(mintTextState.assistantColor, "rgb(126, 232, 201)");
+    assert.equal(mintTextState.headerColor, "rgb(126, 232, 201)");
+    assert.equal(mintTextState.sidebarLinkColor, "rgb(126, 232, 201)");
+    assert.equal(mintTextState.dialogColor, "rgb(244, 242, 237)");
+    assert.equal(mintTextState.composerColor, "rgb(244, 242, 237)");
+    assert.equal(mintTextState.preColor, "rgb(167, 243, 208)");
+
+    // Verify top header & scroll-fade overlays never turn into a colored bar matching the custom text color
+    const headerBarAudit = await cdp.evalInSession(
+      claudeSession,
+      `(() => {
+        const main = document.querySelector("main");
+        const styleEl = document.createElement("style");
+        styleEl.id = "test-header-bar-style";
+        styleEl.textContent = \`
+          #test-header-scrim-host #page-header {
+            box-shadow: 0 18px 28px 12px currentColor;
+          }
+          #test-header-scrim-host #page-header::before {
+            content: "";
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(to bottom, currentColor, transparent);
+          }
+          #test-header-scrim-host .header-fade-overlay {
+            background-image: linear-gradient(to bottom, currentColor, transparent);
+            color: var(--main-surface-primary);
+          }
+        \`;
+        document.head.appendChild(styleEl);
+
+        const host = document.createElement("div");
+        host.id = "test-header-scrim-host";
+        host.innerHTML = \`
+          <div id="page-header" style="position: relative;">
+            <div class="header-inner-wrap" style="background-image: linear-gradient(to bottom, currentColor, transparent);">
+              <button type="button" class="header-model-btn">Claude Sonnet</button>
+            </div>
+            <div class="header-fade-overlay pointer-events-none" aria-hidden="true"></div>
+          </div>
+          <div class="obfuscated-top-fade" style="color: var(--bg-primary); background-image: linear-gradient(to bottom, currentColor, transparent);"></div>
+        \`;
+        main.prepend(host);
+
+        const headerEl = host.querySelector("#page-header");
+        const headerInner = host.querySelector(".header-inner-wrap");
+        const headerBtn = host.querySelector(".header-model-btn");
+        const fadeOverlay = host.querySelector(".header-fade-overlay");
+        const obfFade = host.querySelector(".obfuscated-top-fade");
+
+        const res = {
+          headerShadow: getComputedStyle(headerEl).boxShadow,
+          headerBeforeBg: getComputedStyle(headerEl, "::before").backgroundImage,
+          headerInnerBg: getComputedStyle(headerInner).backgroundImage,
+          headerBtnColor: getComputedStyle(headerBtn).color,
+          fadeOverlayBg: getComputedStyle(fadeOverlay).backgroundImage,
+          fadeOverlayColor: getComputedStyle(fadeOverlay).color,
+          obfFadeColor: getComputedStyle(obfFade).color
+        };
+
+        host.remove();
+        styleEl.remove();
+        return res;
+      })()`
+    );
+    assert.equal(headerBarAudit.headerShadow, "none");
+    assert.equal(headerBarAudit.headerBeforeBg, "none");
+    assert.equal(headerBarAudit.headerInnerBg, "none");
+    assert.equal(headerBarAudit.headerBtnColor, "rgb(126, 232, 201)");
+    assert.equal(headerBarAudit.fadeOverlayBg, "none");
+    assert.equal(headerBarAudit.fadeOverlayColor, "rgba(0, 0, 0, 0)");
+    assert.equal(headerBarAudit.obfFadeColor, "rgba(0, 0, 0, 0)");
+
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const picker = document.querySelector('[data-testid="text-color-picker"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(picker, "#fcd34d");
+        picker.dispatchEvent(new Event("input", { bubbles: true }));
+        picker.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `getComputedStyle(document.querySelector('[data-testid="assistant-message"] .markdown p')).color === "rgb(252, 211, 77)"`
+        ),
+      6000,
+      100,
+      "color picker text color update"
+    );
+
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const hex = document.querySelector('[data-testid="text-color-hex"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(hex, "#93c5fd");
+        hex.dispatchEvent(new Event("input", { bubbles: true }));
+        hex.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `getComputedStyle(document.querySelector('[data-testid="assistant-message"] .markdown p')).color === "rgb(147, 197, 253)"`
+        ),
+      6000,
+      100,
+      "hex input live 6-digit text color update"
+    );
+
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="text-color-default"]').click()`
+    );
+    const resetTextState = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            if (document.documentElement.classList.contains("canvas-for-claude-custom-text")) return null;
+            return {
+              cssVar: document.documentElement.style.getPropertyValue("--canvas-text-color"),
+              assistantColor: getComputedStyle(document.querySelector('[data-testid="assistant-message"] .markdown p')).color
+            };
+          })()`
+        ),
+      6000,
+      100,
+      "reset text color to Default"
+    );
+    assert.equal(resetTextState.cssVar, "");
+    assert.equal(resetTextState.assistantColor, "rgb(244, 242, 237)");
+
+    // Re-apply Mint text color on this chat
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="text-color-swatch-mint"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `document.documentElement.classList.contains("canvas-for-claude-custom-text")`
+        ),
+      6000,
+      100,
+      "re-apply mint text color"
+    );
+
+    // Test Custom Font Upload under strict font-src CSP
+    const fontCandidatePaths = [
+      "C:\\Windows\\Fonts\\consola.ttf",
+      "C:\\Windows\\Fonts\\cour.ttf",
+      "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+      "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf",
+      "/System/Library/Fonts/Supplemental/Courier New.ttf"
+    ];
+    const fontFilePath = fontCandidatePaths.find((p) => fs.existsSync(p));
+    assert.ok(
+      fontFilePath,
+      "Expected a local system monospace .ttf font for E2E font upload testing"
+    );
+    const fontBase64 = fs.readFileSync(fontFilePath).toString("base64");
+
+    const baselineMetricWidth = await cdp.evalInSession(
+      claudeSession,
+      `(() => {
+        const md = document.querySelector('[data-testid="assistant-message"] .markdown');
+        const probe = document.createElement("span");
+        probe.id = "font-width-probe";
+        probe.style.display = "inline-block";
+        probe.style.fontSize = "16px";
+        probe.textContent = "MMMMMMMMMM iiiiiiiiii 1234567890";
+        md.appendChild(probe);
+        return probe.getBoundingClientRect().width;
+      })()`
+    );
+
+    // Reject unsupported non-font upload cleanly
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const file = new File(["not a font"], "readme.txt", { type: "text/plain" });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const input = document.querySelector('[data-testid="upload-font-input"]');
+        input.files = dt.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`
+    );
+    const badFontMsg = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `document.querySelector('[data-testid="font-status-message"]')?.textContent || null`
+        ),
+      4000,
+      100,
+      "invalid font error message"
+    );
+    assert.ok(badFontMsg.includes("Unsupported font"));
+
+    // Upload valid .ttf font (with empty MIME type to verify extension fallback)
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const bin = Uint8Array.from(atob(${JSON.stringify(fontBase64)}), (c) => c.charCodeAt(0));
+        const file = new File([bin], "My_Chat_Mono.ttf", { type: "" });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const input = document.querySelector('[data-testid="upload-font-input"]');
+        input.files = dt.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`
+    );
+
+    const fontAppliedState = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            if (!document.documentElement.classList.contains("canvas-for-claude-custom-font")) return null;
+            const md = document.querySelector('[data-testid="assistant-message"] .markdown');
+            const pStyle = getComputedStyle(md.querySelector("p")).fontFamily;
+            if (!pStyle.includes("CanvasUserFont_")) return null;
+
+            const pre = document.createElement("pre");
+            pre.style.fontFamily = "monospace";
+            pre.innerHTML = "<code>const f = 1;</code>";
+            const katex = document.createElement("span");
+            katex.className = "katex";
+            katex.style.fontFamily = "serif";
+            katex.textContent = "x+y";
+            md.appendChild(pre);
+            md.appendChild(katex);
+
+            const probe = document.getElementById("font-width-probe");
+            const res = {
+              cssVar: document.documentElement.style.getPropertyValue("--canvas-font-family"),
+              assistantFont: pStyle,
+              userFont: getComputedStyle(document.querySelector('[data-testid="user-message"]')).fontFamily,
+              composerFont: getComputedStyle(document.querySelector('[data-testid="chat-input"]')).fontFamily,
+              sidebarFont: getComputedStyle(document.querySelector('nav[aria-label="Chat history"] a')).fontFamily,
+              dialogFont: getComputedStyle(document.querySelector('[role="dialog"]')).fontFamily,
+              preFont: getComputedStyle(pre.querySelector("code")).fontFamily,
+              katexFont: getComputedStyle(katex).fontFamily,
+              probeWidth: probe.getBoundingClientRect().width
+            };
+            pre.remove();
+            katex.remove();
+            return res;
+          })()`
+        ),
+      8000,
+      100,
+      "custom uploaded font application under CSP"
+    );
+    assert.ok(fontAppliedState.cssVar.includes("CanvasUserFont_"));
+    assert.ok(fontAppliedState.assistantFont.includes("CanvasUserFont_"));
+    assert.ok(fontAppliedState.userFont.includes("CanvasUserFont_"));
+    assert.ok(fontAppliedState.composerFont.includes("CanvasUserFont_"));
+    assert.ok(fontAppliedState.sidebarFont.includes("CanvasUserFont_"));
+    assert.equal(fontAppliedState.dialogFont.includes("CanvasUserFont_"), false);
+    assert.equal(fontAppliedState.preFont.includes("CanvasUserFont_"), false);
+    assert.equal(fontAppliedState.katexFont.includes("CanvasUserFont_"), false);
+    assert.notEqual(
+      fontAppliedState.probeWidth,
+      baselineMetricWidth,
+      `Expected uploaded font to alter rendered text width (${baselineMetricWidth} -> ${fontAppliedState.probeWidth})`
+    );
+
+    await cdp.evalInSession(
+      claudeSession,
+      `document.getElementById("font-width-probe")?.remove()`
+    );
+
+    const fontLabel = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `document.querySelector('[data-testid="font-value"]')?.textContent`
+        ),
+      4000,
+      100,
+      "saved font display name in popup"
+    );
+    assert.equal(fontLabel, "My Chat Mono");
+
+    // Toggle back to Default font and re-apply via saved chip
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="font-default"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `!document.documentElement.classList.contains("canvas-for-claude-custom-font")`
+        ),
+      5000,
+      100,
+      "reset font to Default"
+    );
+
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="saved-font-apply-0"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `document.documentElement.classList.contains("canvas-for-claude-custom-font")`
+        ),
+      5000,
+      100,
+      "re-apply saved font chip"
+    );
+
+    // Delete saved font chip and verify clean reset, then re-upload for SPA/recovery/teardown coverage
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="saved-font-delete-0"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `!document.querySelector('[data-testid="saved-font-0"]')`
+        ),
+      5000,
+      100,
+      "delete saved font chip"
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `!document.documentElement.classList.contains("canvas-for-claude-custom-font")`
+        ),
+      5000,
+      100,
+      "active font cleared on delete"
+    );
+
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const bin = Uint8Array.from(atob(${JSON.stringify(fontBase64)}), (c) => c.charCodeAt(0));
+        const file = new File([bin], "ChatFont.ttf", { type: "font/ttf" });
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const input = document.querySelector('[data-testid="upload-font-input"]');
+        input.files = dt.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      })()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `document.documentElement.classList.contains("canvas-for-claude-custom-font")`
+        ),
+      6000,
+      100,
+      "re-upload custom font for SPA & recovery checks"
+    );
+
+    // Switch to Themes tab and verify Theme Profiles + Per-Chat Manager
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="tab-themes"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `Boolean(document.querySelector('[data-testid="profile-starter-neon-glass"]'))`
+        ),
+      4000,
+      100,
+      "Themes tab open"
+    );
+    const themesTabHeight = await cdp.evalInSession(
+      popupSession,
+      `document.querySelector(".popup-shell").getBoundingClientRect().height`
+    );
+    assert.ok(
+      themesTabHeight <= 600,
+      `Themes tab overflowed max 600px height: ${themesTabHeight}`
+    );
+
+    // Save current full combination (Aurora GIF + 45% frosting + mint text + ChatFont.ttf)
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const input = document.querySelector('[data-testid="profile-name-input"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(input, "My Coding Dark");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        document.querySelector('[data-testid="profile-save-btn"]').click();
+      })()`
+    );
+    const savedProfileReady = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `(() => {
+            const row = document.querySelector('[data-testid="saved-profile-0"]');
+            if (!row || !row.classList.contains("selected")) return null;
+            return row.textContent;
+          })()`
+        ),
+      4000,
+      100,
+      "saved custom theme profile"
+    );
+    assert.ok(savedProfileReady.includes("My Coding Dark"));
+
+    // Apply bundled Starter Theme: Neon Glass
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="profile-starter-neon-glass"]').click()`
+    );
+    const neonGlassApplied = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            if (!media) return null;
+            const filter = media.style.filter || "";
+            if (!filter.includes("saturate(145%)") || media.style.opacity !== "0.85") return null;
+            return {
+              opacity: media.style.opacity,
+              filter,
+              textColor: document.documentElement.style.getPropertyValue("--canvas-text-color"),
+              hasFontClass: document.documentElement.classList.contains("canvas-for-claude-custom-font")
+            };
+          })()`
+        ),
+      5000,
+      100,
+      "starter Neon Glass profile"
+    );
+    assert.equal(neonGlassApplied.opacity, "0.85");
+    assert.equal(
+      neonGlassApplied.filter,
+      "blur(4px) brightness(108%) contrast(118%) saturate(145%)"
+    );
+    assert.equal(neonGlassApplied.textColor, "#7ee8c9");
+    assert.equal(neonGlassApplied.hasFontClass, false);
+
+    // Apply bundled Starter Theme: Aurora Mono (Clean 0% sidebar + 65% grayscale + Sky Mist text)
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="profile-starter-aurora-mono"]').click()`
+    );
+    const auroraMonoApplied = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            const sidebar = document.querySelector('[data-testid="sidebar"]');
+            if (!media || !sidebar) return null;
+            const filter = media.style.filter || "";
+            const sidebarBg = getComputedStyle(sidebar).backgroundColor;
+            if (!filter.includes("grayscale(65%)") || sidebarBg !== "rgba(0, 0, 0, 0)") return null;
+            return {
+              filter,
+              sidebarBg,
+              textColor: document.documentElement.style.getPropertyValue("--canvas-text-color")
+            };
+          })()`
+        ),
+      5000,
+      100,
+      "starter Aurora Mono profile"
+    );
+    assert.equal(auroraMonoApplied.textColor, "#93c5fd");
+    assert.equal(auroraMonoApplied.sidebarBg, "rgba(0, 0, 0, 0)");
+
+    // Re-apply saved "My Coding Dark" custom profile and verify full look (45% frosting, mint text, uploaded custom font) restores
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="saved-profile-apply-0"]').click()`
+    );
+    const customProfileRestored = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          claudeSession,
+          `(() => {
+            const media = document.getElementById("canvas-for-claude-media");
+            const sidebar = document.querySelector('[data-testid="sidebar"]');
+            if (!media || !sidebar) return null;
+            if (!document.documentElement.classList.contains("canvas-for-claude-custom-font")) return null;
+            if (getComputedStyle(sidebar).backgroundColor !== "rgba(24, 24, 28, 0.29)") return null;
+            return {
+              opacity: media.style.opacity,
+              filter: media.style.filter,
+              textColor: document.documentElement.style.getPropertyValue("--canvas-text-color")
+            };
+          })()`
+        ),
+      6000,
+      100,
+      "restore saved custom theme profile with font & frosting"
+    );
+    assert.equal(customProfileRestored.opacity, "0.42");
+    assert.equal(customProfileRestored.filter, "blur(18px)");
+    assert.equal(customProfileRestored.textColor, "#7ee8c9");
+
+    // Save & delete a temporary second custom profile
+    await cdp.evalInSession(
+      popupSession,
+      `(() => {
+        const input = document.querySelector('[data-testid="profile-name-input"]');
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(input, "Disposable Look");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+        document.querySelector('[data-testid="profile-save-btn"]').click();
+      })()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `Boolean(document.querySelector('[data-testid="saved-profile-1"]'))`
+        ),
+      4000,
+      100,
+      "second custom profile created"
+    );
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="saved-profile-delete-0"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `!document.querySelector('[data-testid="saved-profile-1"]')`
+        ),
+      4000,
+      100,
+      "delete custom profile"
+    );
+
+    // Verify Per-Chat Manager entry on Themes tab
+    const managerCheck = await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `(() => {
+            const chatRow = document.querySelector('[data-testid="chat-override-chat:chat-alpha"]');
+            return chatRow ? chatRow.textContent : null;
+          })()`
+        ),
+      6000,
+      100,
+      "per-chat manager entry"
+    );
+    assert.ok(managerCheck.includes("Alpha Architecture Discussion"));
+
+    // Switch back to Backdrop tab for URL / upload backdrop tests
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="tab-backdrop"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `Boolean(document.querySelector('[data-testid="custom-url-input"]'))`
+        ),
+      4000,
+      100,
+      "return to Backdrop tab"
+    );
+
     // Apply custom MP4 video URL
     await cdp.evalInSession(
       popupSession,
@@ -839,26 +1669,16 @@ async function runTests() {
     assert.equal(videoApplied.muted, true);
     assert.equal(videoApplied.playsInline, true);
 
-    const managerCheck = await waitFor(
-      async () => {
-        return cdp.evalInSession(
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
           popupSession,
-          `(() => {
-            const saved = document.querySelector('[data-testid="saved-item-0"]');
-            const chatRow = document.querySelector('[data-testid="chat-override-chat:chat-alpha"]');
-            if (!saved || !chatRow) return null;
-            return {
-              hasSaved: true,
-              chatRowText: chatRow.textContent
-            };
-          })()`
-        );
-      },
+          `Boolean(document.querySelector('[data-testid="saved-item-0"]'))`
+        ),
       6000,
       100,
-      "saved background & per-chat manager entry"
+      "saved background thumbnail"
     );
-    assert.ok(managerCheck.chatRowText.includes("Alpha Architecture Discussion"));
 
     // Upload local PNG via file input
     await cdp.evalInSession(
@@ -937,11 +1757,11 @@ async function runTests() {
     );
 
     console.log(
-      "  ✓ Popup per-chat scope, presets, GIF, local upload, video, sliders, sidebar frosting, and saved list verified"
+      "  ✓ Tabbed popup, quick toggle, Alt+Shift+C, filters, sidebar, text color, custom fonts, profiles, and media uploads verified"
     );
 
     console.log(
-      "[5/10] Verifying SPA routing & per-chat wallpaper switching..."
+      "[5/10] Verifying SPA routing & per-chat wallpaper/style switching..."
     );
     await cdp.evalInSession(
       claudeSession,
@@ -958,7 +1778,13 @@ async function runTests() {
           `(() => {
             const media = document.getElementById("canvas-for-claude-media");
             if (!media || media.tagName !== "IMG") return null;
-            return { tagName: media.tagName, opacity: media.style.opacity, filter: media.style.filter };
+            return {
+              tagName: media.tagName,
+              opacity: media.style.opacity,
+              filter: media.style.filter,
+              hasTextClass: document.documentElement.classList.contains("canvas-for-claude-custom-text"),
+              hasFontClass: document.documentElement.classList.contains("canvas-for-claude-custom-font")
+            };
           })()`
         );
       },
@@ -969,6 +1795,8 @@ async function runTests() {
     assert.equal(switchedToBeta.tagName, "IMG");
     assert.equal(switchedToBeta.opacity, "0.85");
     assert.equal(switchedToBeta.filter, "none");
+    assert.equal(switchedToBeta.hasTextClass, false);
+    assert.equal(switchedToBeta.hasFontClass, false);
 
     for (const [routePath, expectedKey] of [
       ["/project/proj-1", "project:proj-1"],
@@ -1004,16 +1832,21 @@ async function runTests() {
           claudeSession,
           `(() => {
             const media = document.getElementById("canvas-for-claude-media");
-            return media && media.tagName === "VIDEO" ? media.getAttribute("src") : null;
+            if (!media || media.tagName !== "VIDEO") return null;
+            if (!document.documentElement.classList.contains("canvas-for-claude-custom-text")) return null;
+            if (!document.documentElement.classList.contains("canvas-for-claude-custom-font")) return null;
+            return media.getAttribute("src");
           })()`
         );
       },
       6000,
       100,
-      "restore chat-alpha video wallpaper"
+      "restore chat-alpha video, text color, and font"
     );
     assert.equal(restoredAlpha, "https://media.example.test/ambient-loop.mp4");
-    console.log("  ✓ Per-chat, project, share, and home SPA routing verified");
+    console.log(
+      "  ✓ Per-chat, project, share, and home SPA routing verified"
+    );
 
     console.log(
       "[6/10] Verifying composer wrapper transparency, ::before strips, and desktop/mobile frosted sidebars..."
@@ -1259,7 +2092,11 @@ async function runTests() {
       `(() => {
         document.getElementById("canvas-for-claude-backdrop")?.remove();
         document.getElementById("canvas-for-claude-styles")?.remove();
-        document.documentElement.classList.remove("canvas-for-claude-enabled");
+        document.documentElement.classList.remove(
+          "canvas-for-claude-enabled",
+          "canvas-for-claude-custom-text",
+          "canvas-for-claude-custom-font"
+        );
       })()`
     );
 
@@ -1271,7 +2108,9 @@ async function runTests() {
             document.getElementById("canvas-for-claude-backdrop") &&
             document.getElementById("canvas-for-claude-media") &&
             document.getElementById("canvas-for-claude-styles") &&
-            document.documentElement.classList.contains("canvas-for-claude-enabled")
+            document.documentElement.classList.contains("canvas-for-claude-enabled") &&
+            document.documentElement.classList.contains("canvas-for-claude-custom-text") &&
+            document.documentElement.classList.contains("canvas-for-claude-custom-font")
           )`
         ),
       5000,
@@ -1292,6 +2131,10 @@ async function runTests() {
             !document.getElementById("canvas-for-claude-backdrop") &&
             !document.getElementById("canvas-for-claude-styles") &&
             !document.documentElement.classList.contains("canvas-for-claude-enabled") &&
+            !document.documentElement.classList.contains("canvas-for-claude-custom-text") &&
+            !document.documentElement.classList.contains("canvas-for-claude-custom-font") &&
+            !document.documentElement.style.getPropertyValue("--canvas-text-color") &&
+            !document.documentElement.style.getPropertyValue("--canvas-font-family") &&
             document.querySelectorAll("[data-canvas-claude-composer], [data-canvas-claude-composer-wrapper], [data-canvas-claude-ancestor]").length === 0
           )`
         ),
@@ -1316,6 +2159,20 @@ async function runTests() {
       "re-enable backdrop"
     );
 
+    await cdp.evalInSession(
+      popupSession,
+      `document.querySelector('[data-testid="tab-themes"]').click()`
+    );
+    await waitFor(
+      async () =>
+        cdp.evalInSession(
+          popupSession,
+          `Boolean(document.querySelector('[data-testid="reset-this-chat-btn"]'))`
+        ),
+      4000,
+      100,
+      "themes tab for chat reset"
+    );
     await cdp.evalInSession(
       popupSession,
       `document.querySelector('[data-testid="reset-this-chat-btn"]').click()`

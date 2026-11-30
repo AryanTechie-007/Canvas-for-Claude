@@ -1,21 +1,42 @@
-export interface ChatBackgroundEntry {
-  backgroundImageUrl: string;
-  title?: string;
-  mainImageOpacity?: number;
-  blurAmount?: number;
-  gradientOpacity?: number;
-  sidebarFrosting?: number;
-  updatedAt?: number;
+export interface SavedFont {
+  id: string;
+  name: string;
+  dataUrl: string;
 }
 
-export interface CanvasConfig {
-  enabled: boolean;
+export interface CanvasLookSettings {
   backgroundImageUrl: string;
   mainImageOpacity: number;
   blurAmount: number;
+  brightness: number;
+  contrast: number;
+  saturation: number;
+  grayscale: number;
   gradientOpacity: number;
   sidebarFrosting: number;
+  textColor: string;
+  activeFontId: string;
+}
+
+export interface ThemeProfile extends CanvasLookSettings {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  subtitle?: string;
+}
+
+export interface ChatBackgroundEntry extends Partial<CanvasLookSettings> {
+  backgroundImageUrl: string;
+  title?: string;
+  updatedAt?: number;
+}
+
+export interface CanvasConfig extends CanvasLookSettings {
+  enabled: boolean;
+  showQuickToggle: boolean;
+  savedFonts: SavedFont[];
   savedBackgrounds: string[];
+  savedProfiles: ThemeProfile[];
   chatBackgrounds: Record<string, ChatBackgroundEntry>;
 }
 
@@ -30,12 +51,7 @@ export interface ChatContext {
   theme: "dark" | "light";
 }
 
-export interface EffectiveVisuals {
-  backgroundImageUrl: string;
-  mainImageOpacity: number;
-  blurAmount: number;
-  gradientOpacity: number;
-  sidebarFrosting: number;
+export interface EffectiveVisuals extends CanvasLookSettings {
   hasOverride: boolean;
   entry: ChatBackgroundEntry | null;
 }
@@ -49,7 +65,9 @@ export type RuntimeMessage =
       partial?: Partial<CanvasConfig>;
       patch?: Partial<CanvasConfig>;
       cfg?: Partial<CanvasConfig>;
-    };
+    }
+  | { type: "TOGGLE_CANVAS_SHORTCUT" }
+  | { type: "CANVAS_TOGGLE_FEEDBACK"; enabled: boolean; source?: string };
 
 export interface GetChatContextResponse extends ChatContext {
   ok: true;

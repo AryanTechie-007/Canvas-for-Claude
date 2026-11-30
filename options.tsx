@@ -20,7 +20,7 @@ export default function OptionsPage() {
   const manifestVersion =
     typeof chrome !== "undefined" && chrome.runtime?.getManifest
       ? chrome.runtime.getManifest().version
-      : "2.0.0";
+      : "3.0.0";
 
   return (
     <main className="options-container">

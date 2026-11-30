@@ -259,7 +259,7 @@ function buildShowcaseClaudeHtml() {
     <main role="main">
       <header data-testid="page-header">
         <span>Systems Architecture Notes ▾</span>
-        <span class="pill-badge">Canvas v2.0</span>
+        <span class="pill-badge">Canvas v3.0.0</span>
       </header>
       <section class="thread">
         <div data-testid="user-message" class="user-msg">
@@ -365,12 +365,12 @@ function buildPromoHtml(width, height, isMarquee, iconDataUrl, bgDataUrl) {
         <span class="eyebrow">100% Client-Side • Zero Lag</span>
       </div>
       <h1>Canvas for Claude</h1>
-      <p>Per-chat wallpapers, animated GIFs &amp; looping video backdrops with Clean or Frosted sidebars.</p>
+      <p>Per-chat wallpapers, optical filters, theme profiles, Alt+Shift+C quick toggle, custom fonts &amp; frosted sidebars.</p>
       <div class="chips">
         <span class="chip">Per-Chat Wallpapers</span>
-        <span class="chip">Blur &amp; Opacity</span>
-        <span class="chip">Clean / Frosted Sidebar</span>
-        <span class="chip">Chrome &amp; Firefox</span>
+        <span class="chip">Wallpaper Filters</span>
+        <span class="chip">Theme Profiles</span>
+        <span class="chip">Alt+Shift+C &amp; Fonts</span>
       </div>
     </div>
     ${
@@ -385,6 +385,7 @@ function buildPromoHtml(width, height, isMarquee, iconDataUrl, bgDataUrl) {
         <div><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;"><span>Image Blur</span><span>12px</span></div><div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.14);"><div style="width:18%;height:100%;border-radius:999px;background:#d97757;"></div></div></div>
         <div><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;"><span>Gradient Opacity</span><span>0.45</span></div><div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.14);"><div style="width:45%;height:100%;border-radius:999px;background:#d97757;"></div></div></div>
         <div><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;"><span>Sidebar Frosting</span><span>Clean / 45%</span></div><div style="height:6px;border-radius:999px;background:rgba(255,255,255,0.14);"><div style="width:45%;height:100%;border-radius:999px;background:#d97757;"></div></div></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;"><span>Text Color</span><span style="display:inline-flex;align-items:center;gap:6px;"><span style="width:12px;height:12px;border-radius:999px;background:#7ee8c9;display:inline-block;"></span><span>#7EE8C9</span></span></div>
       </div>
       <div style="font-size:11.5px;color:rgba(255,255,255,0.65);">Chrome • Brave • Edge • Opera • Vivaldi • Arc • Firefox</div>
     </div>`
@@ -513,8 +514,13 @@ async function run() {
       popupSession,
       `(() => {
         document.querySelector('[data-testid="preset-space"]')?.click();
-        document.querySelector('[data-testid="sidebar-mode-clean"]')?.click();
+        document.querySelector('[data-testid="tab-style"]')?.click();
       })()`
+    );
+    await new Promise((r) => setTimeout(r, 150));
+    await cdp.evalIn(
+      popupSession,
+      `document.querySelector('[data-testid="sidebar-mode-clean"]')?.click()`
     );
     await cdp.send("Target.activateTarget", { targetId: chatTargetId });
     await new Promise((r) => setTimeout(r, 500));
@@ -527,10 +533,17 @@ async function run() {
     // Screenshot 3: Popup framed cleanly over live Twilight Peaks canvas
     await cdp.evalIn(
       popupSession,
-      `(() => {
-        document.querySelector('[data-testid="preset-mountain"]')?.click();
-        document.querySelector('[data-testid="sidebar-mode-frosted"]')?.click();
-      })()`
+      `document.querySelector('[data-testid="sidebar-mode-frosted"]')?.click()`
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    await cdp.evalIn(
+      popupSession,
+      `document.querySelector('[data-testid="tab-backdrop"]')?.click()`
+    );
+    await new Promise((r) => setTimeout(r, 120));
+    await cdp.evalIn(
+      popupSession,
+      `document.querySelector('[data-testid="preset-mountain"]')?.click()`
     );
     await new Promise((r) => setTimeout(r, 500));
     const popupHeight = await cdp.evalIn(

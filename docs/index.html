@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Canvas for Claude — Per-Chat Wallpapers, Blur &amp; Frosted Sidebars</title>
-  <meta name="description" content="Transform Claude.ai into a zero-lag personalized workspace with per-chat wallpapers, custom images, animated GIFs, video loops, blur/opacity controls, and Clean or Frosted sidebars for Chrome & Firefox." />
+  <title>Canvas for Claude — Per-Chat Wallpapers, Filters, Theme Profiles &amp; Frosted Sidebars</title>
+  <meta name="description" content="Transform Claude.ai into a zero-lag personalized workspace with per-chat wallpapers, optical filters, theme profiles, Alt+Shift+C quick toggle, custom fonts &amp; text colors, and Clean or Frosted sidebars for Chrome &amp; Firefox." />
   <link rel="icon" type="image/png" href="assets/icon-128.png" />
   <style>
     :root {
@@ -124,20 +124,21 @@
 
   <header class="hero">
     <div class="container">
-      <span class="pill">v2.0 • Chromium &amp; Firefox • 100% Client-Side</span>
+      <span class="pill">v3.0.0 for Chrome &amp; Firefox • 100% Client-Side</span>
       <h1>Make Claude.ai Yours with Zero-Lag Custom Backdrops</h1>
       <p class="subtitle">
         Personalize <code>claude.ai</code> with per-chat wallpapers, offline presets,
-        local images, animated GIFs, looping MP4/WEBM videos, blur &amp; opacity sliders, and Clean or Frosted sidebars.
+        local images, animated GIFs, looping MP4/WEBM videos, wallpaper filters, one-click theme profiles,
+        <code>Alt+Shift+C</code> quick toggle, Frosted sidebars, custom text colors, and uploaded fonts.
       </p>
       <div class="cta-row">
-        <a class="btn btn-primary" href="https://github.com/AryanTechie-007/Canvas-for-Claude/releases/latest/download/canvas-for-claude-v2.0.zip">
+        <a class="btn btn-primary" href="https://github.com/AryanTechie-007/Canvas-for-Claude/releases/latest/download/canvas-for-claude-v3.0.0.zip">
           Download for Chrome / Brave / Edge / Opera
         </a>
-        <a class="btn" href="https://github.com/AryanTechie-007/Canvas-for-Claude/releases/latest/download/canvas-for-claude-v2.0-firefox.zip">
-          Download for Firefox
+        <a class="btn" href="https://github.com/AryanTechie-007/Canvas-for-Claude/releases/latest/download/canvas-for-claude-v3.0.0-firefox.zip">
+          Download for Firefox (v3.0.0)
         </a>
-        <a class="btn" href="https://github.com/AryanTechie-007/Canvas-for-Claude/releases/tag/v2.0">
+        <a class="btn" href="https://github.com/AryanTechie-007/Canvas-for-Claude/releases/tag/v3.0.0">
           All Releases
         </a>
       </div>
@@ -158,15 +159,23 @@
         </div>
         <div class="card">
           <h3>Per-Chat Wallpapers</h3>
-          <p>Pin unique wallpapers and tuning per conversation, project, or share URL, or fall back seamlessly to Global Default.</p>
+          <p>Pin unique wallpapers, filters, frosting, colors, and fonts per conversation, project, or share URL, or fall back seamlessly to Global Default.</p>
         </div>
         <div class="card">
-          <h3>Clean or Frosted Sidebars</h3>
-          <p>Switch between a completely transparent <strong>Clean (0%)</strong> sidebar or adjust <strong>Sidebar Frosting (1%–100%)</strong> in real time.</p>
+          <h3>Wallpaper Filters &amp; Blend</h3>
+          <p>Dial in exact <strong>Brightness</strong>, <strong>Contrast</strong>, <strong>Saturation</strong>, <strong>Grayscale</strong>, blur, opacity, and gradient overlay in real time.</p>
         </div>
         <div class="card">
-          <h3>Offline Presets &amp; Local Media</h3>
-          <p>Includes 4 instant bundled presets plus local file upload for images, animated GIFs, and looping MP4, WEBM, OGG, and MOV videos.</p>
+          <h3>Theme Profiles &amp; Starter Looks</h3>
+          <p>Switch instantly between curated starter looks (<strong>Frosted Minimal</strong>, <strong>Neon Glass</strong>, <strong>Warm Paper</strong>, <strong>Aurora Mono</strong>) or save your own full setups.</p>
+        </div>
+        <div class="card">
+          <h3>Alt+Shift+C &amp; Quick Toggle</h3>
+          <p>Pause or resume Canvas Mode anytime with the <code>Alt+Shift+C</code> keyboard shortcut or the compact floating on-page toggle button.</p>
+        </div>
+        <div class="card">
+          <h3>Custom Fonts, Colors &amp; Sidebars</h3>
+          <p>Pair Clean (0%) or Frosted sidebars with custom page text hex colors and local <code>.woff2</code>/<code>.ttf</code>/<code>.otf</code> fonts while preserving code &amp; KaTeX math.</p>
         </div>
       </div>
     </section>
@@ -184,7 +193,7 @@
         </figure>
         <figure class="shot">
           <img src="assets/screenshot-3-popup-controls.png" alt="Popup Visual Controls" />
-          <figcaption>Real-time popup controls for per-chat scope, presets, uploads, opacity, blur, gradient, and sidebar frosting.</figcaption>
+          <figcaption>Tabbed popup controls for per-chat scope, Backdrop, Filters &amp; Style, and one-click Theme Profiles.</figcaption>
         </figure>
       </div>
     </section>
@@ -195,7 +204,7 @@
         <div class="install-steps">
           <strong>Chrome, Brave, Edge, Opera, Vivaldi &amp; Arc</strong>
           <ol>
-            <li>Download and extract <code>canvas-for-claude-v2.0.zip</code>.</li>
+            <li>Download and extract <code>canvas-for-claude-v3.0.0.zip</code>.</li>
             <li>Open <code>chrome://extensions</code> (or <code>brave://extensions</code>, <code>edge://extensions</code>).</li>
             <li>Enable <strong>Developer mode</strong>, click <strong>Load unpacked</strong>, and select the extracted folder.</li>
           </ol>
@@ -203,7 +212,7 @@
         <div class="install-steps">
           <strong>Mozilla Firefox</strong>
           <ol>
-            <li>Download <code>canvas-for-claude-v2.0-firefox.zip</code>.</li>
+            <li>Download <code>canvas-for-claude-v3.0.0-firefox.zip</code>.</li>
             <li>Open <code>about:debugging#/runtime/this-firefox</code> (for temporary loading) or install once signed via AMO.</li>
             <li>Click <strong>Load Temporary Add-on…</strong> and select the ZIP or extracted <code>manifest.json</code>.</li>
           </ol>

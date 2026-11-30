@@ -1,43 +1,41 @@
-import { Storage } from "@plasmohq/storage";
-
+import { sanitizeSavedFonts } from "./fonts";
 import { clampNumber, isValidBackdropUrl } from "./media";
-import { DEFAULT_PRESET_URL } from "./presets";
+import {
+  DEFAULT_LOOK_SETTINGS,
+  sanitizeLookSettings,
+  sanitizeSavedProfiles
+} from "./profiles";
+import {
+  CONFIG_STORAGE_KEY,
+  parseRawConfigObject,
+  readRawConfig,
+  watchRawConfig,
+  writeRawConfig
+} from "./raw-storage";
+import { normalizeHexColor } from "./styles";
 import type {
   CanvasConfig,
   ChatBackgroundEntry,
-  EffectiveVisuals
+  EffectiveVisuals,
+  SavedFont
 } from "./types";
 
-// Preserve existing storage key so upgrades retain saved backgrounds and per-chat settings
-export const CONFIG_STORAGE_KEY = "canvas_for_claude_config";
+export { CONFIG_STORAGE_KEY };
 
 export const DEFAULT_CONFIG: CanvasConfig = {
   enabled: true,
-  backgroundImageUrl: DEFAULT_PRESET_URL,
-  mainImageOpacity: 0.85,
-  blurAmount: 0,
-  gradientOpacity: 0.45,
-  sidebarFrosting: 45,
+  showQuickToggle: true,
+  ...DEFAULT_LOOK_SETTINGS,
+  savedFonts: [],
   savedBackgrounds: [],
+  savedProfiles: [],
   chatBackgrounds: {}
 };
 
-const plasmoLocalStorage = new Storage({ area: "local" });
-
-function tryParseJson(raw: unknown): unknown {
-  if (typeof raw !== "string") return raw;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  try {
-    return JSON.parse(trimmed);
-  } catch {
-    return raw;
-  }
-}
-
 function sanitizeChatEntry(
   rawEntry: unknown,
-  fallbackUrl: string
+  fallbackUrl: string,
+  savedFonts: SavedFont[]
 ): ChatBackgroundEntry | null {
   if (!rawEntry || typeof rawEntry !== "object") return null;
   const obj = rawEntry as Record<string, unknown>;
@@ -67,6 +65,38 @@ function sanitizeChatEntry(
       DEFAULT_CONFIG.blurAmount
     );
   }
+  if (typeof obj.brightness === "number") {
+    entry.brightness = clampNumber(
+      obj.brightness,
+      0,
+      200,
+      DEFAULT_CONFIG.brightness
+    );
+  }
+  if (typeof obj.contrast === "number") {
+    entry.contrast = clampNumber(
+      obj.contrast,
+      0,
+      200,
+      DEFAULT_CONFIG.contrast
+    );
+  }
+  if (typeof obj.saturation === "number") {
+    entry.saturation = clampNumber(
+      obj.saturation,
+      0,
+      200,
+      DEFAULT_CONFIG.saturation
+    );
+  }
+  if (typeof obj.grayscale === "number") {
+    entry.grayscale = clampNumber(
+      obj.grayscale,
+      0,
+      100,
+      DEFAULT_CONFIG.grayscale
+    );
+  }
   if (typeof obj.gradientOpacity === "number") {
     entry.gradientOpacity = clampNumber(
       obj.gradientOpacity,
@@ -83,6 +113,16 @@ function sanitizeChatEntry(
       DEFAULT_CONFIG.sidebarFrosting
     );
   }
+  if (typeof obj.textColor === "string") {
+    entry.textColor = normalizeHexColor(obj.textColor);
+  }
+  if (typeof obj.activeFontId === "string") {
+    const rawFontId = obj.activeFontId.trim();
+    entry.activeFontId =
+      rawFontId && savedFonts.some((font) => font.id === rawFontId)
+        ? rawFontId
+        : "";
+  }
   if (typeof obj.updatedAt === "number" && Number.isFinite(obj.updatedAt)) {
     entry.updatedAt = obj.updatedAt;
   }
@@ -90,21 +130,16 @@ function sanitizeChatEntry(
 }
 
 export function normalizeConfig(raw: unknown): CanvasConfig {
-  const parsed = tryParseJson(raw);
-  if (!parsed || typeof parsed !== "object") {
+  const obj = parseRawConfigObject(raw);
+  if (!obj) {
     return {
       ...DEFAULT_CONFIG,
+      savedFonts: [],
       savedBackgrounds: [...DEFAULT_CONFIG.savedBackgrounds],
+      savedProfiles: [],
       chatBackgrounds: {}
     };
   }
-
-  const obj = parsed as Record<string, unknown>;
-  const backgroundImageUrl =
-    typeof obj.backgroundImageUrl === "string" &&
-    isValidBackdropUrl(obj.backgroundImageUrl)
-      ? obj.backgroundImageUrl.trim()
-      : DEFAULT_CONFIG.backgroundImageUrl;
 
   const savedSet = new Set<string>();
   if (Array.isArray(obj.savedBackgrounds)) {
@@ -115,13 +150,21 @@ export function normalizeConfig(raw: unknown): CanvasConfig {
     }
   }
 
+  const savedFonts = sanitizeSavedFonts(obj.savedFonts);
+  const savedProfiles = sanitizeSavedProfiles(obj.savedProfiles, savedFonts);
+  const look = sanitizeLookSettings(obj, savedFonts, DEFAULT_LOOK_SETTINGS);
+
   const chatBackgrounds: Record<string, ChatBackgroundEntry> = {};
   if (obj.chatBackgrounds && typeof obj.chatBackgrounds === "object") {
     for (const [key, entryRaw] of Object.entries(
       obj.chatBackgrounds as Record<string, unknown>
     )) {
       if (!key) continue;
-      const cleanEntry = sanitizeChatEntry(entryRaw, backgroundImageUrl);
+      const cleanEntry = sanitizeChatEntry(
+        entryRaw,
+        look.backgroundImageUrl,
+        savedFonts
+      );
       if (cleanEntry) {
         chatBackgrounds[key] = cleanEntry;
       }
@@ -131,99 +174,27 @@ export function normalizeConfig(raw: unknown): CanvasConfig {
   return {
     enabled:
       typeof obj.enabled === "boolean" ? obj.enabled : DEFAULT_CONFIG.enabled,
-    backgroundImageUrl,
-    mainImageOpacity: clampNumber(
-      Number(obj.mainImageOpacity),
-      0,
-      1,
-      DEFAULT_CONFIG.mainImageOpacity
-    ),
-    blurAmount: clampNumber(
-      Number(obj.blurAmount),
-      0,
-      100,
-      DEFAULT_CONFIG.blurAmount
-    ),
-    gradientOpacity: clampNumber(
-      Number(obj.gradientOpacity),
-      0,
-      1,
-      DEFAULT_CONFIG.gradientOpacity
-    ),
-    sidebarFrosting: clampNumber(
-      Number(obj.sidebarFrosting),
-      0,
-      100,
-      DEFAULT_CONFIG.sidebarFrosting
-    ),
+    showQuickToggle:
+      typeof obj.showQuickToggle === "boolean"
+        ? obj.showQuickToggle
+        : DEFAULT_CONFIG.showQuickToggle,
+    ...look,
+    savedFonts,
     savedBackgrounds: Array.from(savedSet),
+    savedProfiles,
     chatBackgrounds
   };
 }
 
-function chromeStorageLocalGet(key: string): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const localArea = globalThis.chrome?.storage?.local;
-    if (!localArea) {
-      reject(new Error("chrome.storage.local is unavailable"));
-      return;
-    }
-    localArea.get([key], (items) => {
-      const err = globalThis.chrome?.runtime?.lastError;
-      if (err) {
-        reject(new Error(err.message));
-        return;
-      }
-      resolve(items?.[key]);
-    });
-  });
-}
-
-function chromeStorageLocalSet(key: string, value: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const localArea = globalThis.chrome?.storage?.local;
-    if (!localArea) {
-      reject(new Error("chrome.storage.local is unavailable"));
-      return;
-    }
-    localArea.set({ [key]: value }, () => {
-      const err = globalThis.chrome?.runtime?.lastError;
-      if (err) {
-        reject(new Error(err.message));
-        return;
-      }
-      resolve();
-    });
-  });
-}
-
 export async function loadConfig(): Promise<CanvasConfig> {
-  try {
-    const value = await plasmoLocalStorage.get<unknown>(CONFIG_STORAGE_KEY);
-    if (value !== undefined) {
-      return normalizeConfig(value);
-    }
-  } catch {
-    // Fall back to chrome.storage.local directly when @plasmohq/storage fails
-  }
-
-  try {
-    const raw = await chromeStorageLocalGet(CONFIG_STORAGE_KEY);
-    return normalizeConfig(raw);
-  } catch {
-    return normalizeConfig(undefined);
-  }
+  const raw = await readRawConfig();
+  return normalizeConfig(raw);
 }
 
 export async function saveConfig(next: CanvasConfig): Promise<CanvasConfig> {
   const normalized = normalizeConfig(next);
-  try {
-    await plasmoLocalStorage.set(CONFIG_STORAGE_KEY, normalized);
-    return normalized;
-  } catch {
-    await chromeStorageLocalSet(CONFIG_STORAGE_KEY, JSON.stringify(normalized));
-    return normalized;
-  }
+  await writeRawConfig(normalized);
+  return normalized;
 }
 
 export function mergeConfigPartial(
@@ -233,10 +204,18 @@ export function mergeConfigPartial(
   return normalizeConfig({
     ...current,
     ...partial,
+    savedFonts:
+      partial.savedFonts !== undefined
+        ? partial.savedFonts
+        : current.savedFonts,
     savedBackgrounds:
       partial.savedBackgrounds !== undefined
         ? partial.savedBackgrounds
         : current.savedBackgrounds,
+    savedProfiles:
+      partial.savedProfiles !== undefined
+        ? partial.savedProfiles
+        : current.savedProfiles,
     chatBackgrounds:
       partial.chatBackgrounds !== undefined
         ? partial.chatBackgrounds
@@ -262,12 +241,26 @@ export function resolveEffectiveVisuals(
       backgroundImageUrl: cfg.backgroundImageUrl,
       mainImageOpacity: cfg.mainImageOpacity,
       blurAmount: cfg.blurAmount,
+      brightness: cfg.brightness,
+      contrast: cfg.contrast,
+      saturation: cfg.saturation,
+      grayscale: cfg.grayscale,
       gradientOpacity: cfg.gradientOpacity,
       sidebarFrosting: cfg.sidebarFrosting,
+      textColor: cfg.textColor,
+      activeFontId: cfg.activeFontId,
       hasOverride: false,
       entry: null
     };
   }
+
+  const activeFontId =
+    typeof entry.activeFontId === "string"
+      ? entry.activeFontId &&
+        cfg.savedFonts.some((font) => font.id === entry.activeFontId)
+        ? entry.activeFontId
+        : ""
+      : cfg.activeFontId;
 
   return {
     backgroundImageUrl: entry.backgroundImageUrl || cfg.backgroundImageUrl,
@@ -279,6 +272,22 @@ export function resolveEffectiveVisuals(
       typeof entry.blurAmount === "number"
         ? clampNumber(entry.blurAmount, 0, 100, cfg.blurAmount)
         : cfg.blurAmount,
+    brightness:
+      typeof entry.brightness === "number"
+        ? clampNumber(entry.brightness, 0, 200, cfg.brightness)
+        : cfg.brightness,
+    contrast:
+      typeof entry.contrast === "number"
+        ? clampNumber(entry.contrast, 0, 200, cfg.contrast)
+        : cfg.contrast,
+    saturation:
+      typeof entry.saturation === "number"
+        ? clampNumber(entry.saturation, 0, 200, cfg.saturation)
+        : cfg.saturation,
+    grayscale:
+      typeof entry.grayscale === "number"
+        ? clampNumber(entry.grayscale, 0, 100, cfg.grayscale)
+        : cfg.grayscale,
     gradientOpacity:
       typeof entry.gradientOpacity === "number"
         ? clampNumber(entry.gradientOpacity, 0, 1, cfg.gradientOpacity)
@@ -287,34 +296,18 @@ export function resolveEffectiveVisuals(
       typeof entry.sidebarFrosting === "number"
         ? clampNumber(entry.sidebarFrosting, 0, 100, cfg.sidebarFrosting)
         : cfg.sidebarFrosting,
+    textColor:
+      typeof entry.textColor === "string"
+        ? normalizeHexColor(entry.textColor)
+        : cfg.textColor,
+    activeFontId,
     hasOverride: true,
     entry
   };
 }
 
 export function watchConfig(onChange: (cfg: CanvasConfig) => void): () => void {
-  let active = true;
-  const listener = (
-    changes: Record<string, chrome.storage.StorageChange>,
-    areaName: string
-  ) => {
-    if (!active || areaName !== "local") return;
-    if (!(CONFIG_STORAGE_KEY in changes)) return;
-    onChange(normalizeConfig(changes[CONFIG_STORAGE_KEY]?.newValue));
-  };
-
-  try {
-    globalThis.chrome?.storage?.onChanged?.addListener(listener);
-  } catch {
-    // Ignore in non-extension contexts
-  }
-
-  return () => {
-    active = false;
-    try {
-      globalThis.chrome?.storage?.onChanged?.removeListener(listener);
-    } catch {
-      // Ignore cleanup errors
-    }
-  };
+  return watchRawConfig((raw) => {
+    onChange(normalizeConfig(raw));
+  });
 }
